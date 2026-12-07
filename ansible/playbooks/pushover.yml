@@ -1,0 +1,40 @@
+# Pushover: the sender and its credentials.
+# Hosts: the borg.yml hosts, plus junkyard (storage_hosts) for its own alerts.
+# Each host only gets the tokens it uses: borg and shares on borg_hosts, the
+# junkyard app ("Junkyard Dawg") where vault_pushover_token_junkyard is defined.
+#
+# To add an app (another token):
+#   1. Create the app in Pushover and save its token in lab-private's group_vars/all/vault.yml as vault_pushover_token_<app>
+#   2. Add a PUSHOVER_TOKEN_<APP> line to the credentials task below
+#   3. labup pushover --limit <host> --check --diff, then again without --check --diff
+# A token for one host only goes in that host's vault (lab-private host_vars/<host>/vault.yml).
+# Callers pick the app with: pushover -a <app> ...
+
+- name: Pushover (sender and credentials)
+  hosts: borg_hosts:storage_hosts
+  become: true
+  tasks:
+    - name: Pushover sender
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/pushover/pushover"
+        dest: /usr/local/bin/pushover
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Pushover credentials
+      ansible.builtin.copy:
+        dest: /etc/pushover.conf
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          PUSHOVER_USER={{ vault_pushover_user }}
+          {% if inventory_hostname in groups['borg_hosts'] %}
+          PUSHOVER_TOKEN_BORG={{ vault_pushover_token_borg }}
+          PUSHOVER_TOKEN_SHARES={{ vault_pushover_token_shares }}
+          {% endif %}
+          {% if vault_pushover_token_junkyard is defined %}
+          PUSHOVER_TOKEN_JUNKYARD={{ vault_pushover_token_junkyard }}
+          {% endif %}
+      no_log: true

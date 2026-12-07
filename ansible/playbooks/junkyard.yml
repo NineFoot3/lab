@@ -1,0 +1,710 @@
+# junkyard: DIY NAS (RHEL 10, headless) that replaces landfill.
+#
+# Registration (activation key), Insights removed, CRB + EPEL + the starship
+# COPR, base packages, dnf-automatic, the OpenZFS repo choice, the kernel + ZFS
+# hold and pinned boot kernel, the ZFS hostid, Pushover alerts (boot check,
+# kmod watcher, failed units), authorized_keys, SSH hardening, /home and
+# /tmp mount options, the home LV size, Cockpit, node-exporter, firewalld.
+#
+#   labup junkyard --check --diff
+#   labup junkyard
+# Lifting the kernel hold: only by following docs/runbooks/junkyard.md
+# ("Lifting the kernel hold"). Its dnf preview is the dry run; --check can't
+# be used with this tag (it skips the upgrade, so the new kernel isn't there):
+#   labup junkyard --tags zfs_upgrade
+# The play refuses to run from 04:00 to 05:59 (junkyard becomes the Borg target).
+# Needs /usr/local/bin/pushover first: labup pushover --limit junkyard.
+#
+# Lockout guard: the play checks a fresh key-only SSH login from desk after
+# changing authorized_keys, after reloading sshd, and after the firewall
+# change. A failed check stops the play. Console login doesn't go through sshd.
+#
+# Not managed here, on purpose:
+#   - The installer's choices (partitions, VG, user): see the runbook.
+#   - Installing zfs-release and zfs: by hand, with the key fingerprint check
+#     (runbook). This play only checks they're there.
+#   - The ZFS pool: by hand (runbook).
+#   - Unlocking the boot disk (Tang on nuc + Clevis): nbde.yml.
+#   - etckeeper (etckeeper.yml) and the motd (motd.yml).
+#   - The persistent journal (journal.yml).
+
+- name: junkyard
+  hosts: junkyard
+  become: true
+  # Every task here needs sudo (see drift.yml).
+  tags: [needs_sudo]
+  vars:
+    # The kernel junkyard boots. It must be from the RHEL minor the zfs-kmod
+    # repo builds for. Changed only by the lift procedure in the runbook.
+    junkyard_boot_kernel: 6.12.0-264.22.1.el10_3.x86_64
+
+    # Held together. zfs-kmod's baseurl is epel/$releasever/ ("10"), which
+    # OpenZFS moves to the next RHEL minor once it supports it: a plain update
+    # would then install a kmod-zfs with no module for the kernel we boot.
+    # zfs userland must match kmod-zfs exactly.
+    junkyard_dnf_hold: >-
+      kernel* kmod-zfs* zfs zfs-* libzfs* libzpool* libnvpair* libuutil* python3-pyzfs
+
+    # Fixed so a reinstall keeps it: the pool records the hostid, and a
+    # different one makes import refuse without -f. Not a secret.
+    junkyard_hostid: "73b8a4fa"
+
+    # EPEL 10's signing key (Fedora (epel10) <epel@fedoraproject.org>).
+    junkyard_epel_fingerprint: 7D8D15CBFC4E62688591FB2633D98517E37ED158
+
+    # BaseOS/AppStream/CRB (nano too: a minimal install leaves it out), EPEL
+    # (htop, btop, neovim, stow, bat, fzf, fastfetch, node-exporter) and the
+    # starship COPR.
+    junkyard_packages:
+      - smartmontools
+      - tmux
+      - lm_sensors
+      - curl
+      - git
+      - rsync
+      - jq
+      - tcpdump
+      - unzip
+      - htop
+      - btop
+      - nano
+      - neovim
+      - stow
+      - starship
+      - bat
+      - fzf
+      - fastfetch
+      - node-exporter
+      - dnf-automatic
+
+    # Cockpit without weak deps: cockpit-packagekit would run PackageKit next
+    # to dnf-automatic.
+    junkyard_cockpit_packages:
+      - cockpit-ws
+      - cockpit-system
+      - cockpit-bridge
+      - cockpit-storaged
+
+    # Insights uploads a system profile to Red Hat daily; rhc is its remote
+    # management agent. subscription-manager (the repos) doesn't need either.
+    junkyard_removed_packages:
+      - insights-client
+      - insights-core
+      - insights-core-selinux
+      - rhc
+
+    # Grown online (lvextend + xfs_growfs). Sizes are GiB. shrink: false in
+    # the task: a smaller size here is ignored, never applied (XFS can't
+    # shrink). home is 50 GiB from the installer (runbook section 3).
+    junkyard_vg: rhel_junkyard
+    junkyard_lvs:
+      - { lv: home, size: 50g }
+
+    # SSH from the LAN and WireGuard; Cockpit (via nuc's Caddy) and
+    # node-exporter (nuc's Prometheus) from nuc only. Strings must match
+    # firewalld's own normalized form exactly, or every run reports a change.
+    junkyard_fw_rich_rules:
+      - rule family="ipv4" source address="{{ private_subnets.lan }}" port port="22" protocol="tcp" accept
+      - rule family="ipv4" source address="{{ private_subnets.wg }}" port port="22" protocol="tcp" accept
+      - rule family="ipv4" source address="{{ private_ips.nuc }}" port port="9090" protocol="tcp" accept
+      - rule family="ipv4" source address="{{ private_ips.nuc }}" port port="9100" protocol="tcp" accept
+    # RHEL's public zone opens these to everyone; the rules above replace them.
+    junkyard_fw_services_removed: [ssh, cockpit]
+
+    # A fresh key-only login from desk. ControlPath=none so it can't reuse
+    # Ansible's open (multiplexed) connection, which would prove nothing.
+    junkyard_ssh_check: >-
+      ssh -o BatchMode=yes -o PreferredAuthentications=publickey
+      -o PasswordAuthentication=no -o ControlMaster=no -o ControlPath=none
+      -o ConnectTimeout=10 {{ inventory_hostname }} true
+
+  tasks:
+    # ---------- Safety gates ----------
+    - name: Refuse to deploy during the backup window (04:00 to 05:59)
+      ansible.builtin.assert:
+        that: ansible_facts['date_time']['hour'] | int not in [4, 5]
+        fail_msg: "It is {{ ansible_facts['date_time']['hour'] }}h on {{ inventory_hostname }}. Do not deploy between 04:00 and 06:00."
+      when: not ansible_check_mode
+      tags: [zfs_upgrade]
+
+    - name: Look for the Pushover sender
+      ansible.builtin.stat:
+        path: /usr/local/bin/pushover
+      register: junkyard_pushover_bin
+
+    - name: Refuse to continue without the Pushover sender
+      ansible.builtin.assert:
+        that: junkyard_pushover_bin.stat.exists
+        fail_msg: "/usr/local/bin/pushover is missing on {{ inventory_hostname }}. Run: labup pushover --limit {{ inventory_hostname }}"
+
+    # Ansible's file modules abort on an SELinux-enforcing host without the
+    # bindings. semanage is for the Samba file contexts later.
+    - name: SELinux Python bindings and semanage
+      ansible.builtin.dnf:
+        name: [python3-libselinux, policycoreutils-python-utils]
+        state: present
+
+    # Writes /etc/hostname (the static name). `hostname junkyard` alone only
+    # sets the transient name, which is lost at reboot.
+    - name: Hostname
+      ansible.builtin.hostname:
+        name: junkyard
+        use: systemd
+
+    # ---------- Red Hat registration ----------
+    # Does nothing while registered; registers a rebuilt install. The
+    # activation key carries no repo choices: CRB is enabled below.
+    - name: Registered with the activation key
+      community.general.redhat_subscription:
+        state: present
+        org_id: "{{ vault_rhsm_org }}"
+        activationkey: "{{ vault_rhsm_activation_key }}"
+      no_log: true
+
+    # Unregister from Insights before removing it (removing the package
+    # leaves the host listed in Red Hat's Insights inventory). Not
+    # `rhc disconnect`: that also unregisters subscription-manager.
+    - name: Look for an Insights registration
+      ansible.builtin.stat:
+        path: /etc/insights-client/.registered
+      register: junkyard_insights
+
+    - name: Unregister from Insights
+      ansible.builtin.command: insights-client --unregister
+      when: junkyard_insights.stat.exists
+      changed_when: true
+
+    - name: Remove Insights and rhc
+      ansible.builtin.dnf:
+        name: "{{ junkyard_removed_packages }}"
+        state: absent
+
+    # ---------- Repos ----------
+    # CodeReady Builder: EPEL packages depend on it (sanoid's perl-Capture-Tiny).
+    - name: CRB repo
+      community.general.rhsm_repository:
+        name: codeready-builder-for-rhel-10-x86_64-rpms
+        state: enabled
+
+    - name: Import the EPEL 10 signing key
+      ansible.builtin.rpm_key:
+        key: https://dl.fedoraproject.org/pub/epel/RPM-GPG-KEY-EPEL-10
+        fingerprint: "{{ junkyard_epel_fingerprint }}"
+        state: present
+
+    # epel-release is a downloaded rpm, which dnf installs without a signature
+    # check (localpkg_gpgcheck is off). rpm -K checks it against the key above
+    # first. After that it updates itself from EPEL like any package.
+    - name: Look for epel-release  # noqa: command-instead-of-module
+      ansible.builtin.command: rpm -q epel-release
+      register: junkyard_epel
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    # (In --check on a first run nothing is downloaded: failure ignored in
+    # check mode only.)
+    - name: Install epel-release (signature checked)
+      when: junkyard_epel.rc != 0
+      ignore_errors: "{{ ansible_check_mode }}"
+      block:
+        - name: Download epel-release
+          ansible.builtin.get_url:
+            url: https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm
+            dest: /var/tmp/epel-release-latest-10.noarch.rpm
+            owner: root
+            group: root
+            mode: "0644"
+
+        - name: Check its signature  # noqa: command-instead-of-module
+          ansible.builtin.command: rpm -K /var/tmp/epel-release-latest-10.noarch.rpm
+          register: junkyard_epel_sig
+          changed_when: false
+          failed_when: "'signatures OK' not in junkyard_epel_sig.stdout"
+
+        - name: Install it
+          ansible.builtin.dnf:
+            name: /var/tmp/epel-release-latest-10.noarch.rpm
+            state: present
+
+    # Same COPR and key as desk, the EPEL 10 build (desk's baseurl says
+    # fedora-$releasever). Only starship comes from it.
+    - name: Import the starship COPR signing key
+      ansible.builtin.rpm_key:
+        key: https://download.copr.fedorainfracloud.org/results/atim/starship/pubkey.gpg
+        fingerprint: 3986A6355A41A30A824298F0944F6B1990F437F2
+        state: present
+
+    - name: starship COPR
+      ansible.builtin.yum_repository:
+        name: copr:copr.fedorainfracloud.org:atim:starship
+        file: _copr:copr.fedorainfracloud.org:atim:starship
+        description: Copr repo for starship owned by atim
+        baseurl: https://download.copr.fedorainfracloud.org/results/atim/starship/epel-$releasever-$basearch/
+        gpgcheck: true
+        gpgkey: https://download.copr.fedorainfracloud.org/results/atim/starship/pubkey.gpg
+        skip_if_unavailable: true
+        includepkgs: starship
+        enabled: true
+
+    # ---------- OpenZFS repo ----------
+    - name: zfs-release is installed (by hand, see the runbook)  # noqa: command-instead-of-module
+      ansible.builtin.command: rpm -q zfs-release
+      changed_when: false
+      check_mode: false
+
+    # zfs.repo belongs to the zfs-release rpm, so only the enabled flags are
+    # set; the file isn't rewritten. kmod (kABI-tracking) on, DKMS off.
+    - name: zfs-kmod repo on
+      community.general.dnf_config_manager:
+        name: [zfs-kmod]
+        state: enabled
+
+    - name: zfs (DKMS) repo off
+      community.general.dnf_config_manager:
+        name: [zfs]
+        state: disabled
+
+    # ---------- The hold ----------
+    - name: dnf.conf with the kernel + ZFS hold
+      ansible.builtin.copy:
+        dest: /etc/dnf/dnf.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # =====================================================
+          # MANAGED BY ANSIBLE. DO NOT EDIT THIS FILE ON THE HOST
+          # =====================================================
+
+          # Source: lab repo, playbooks/junkyard.yml
+          # RHEL's defaults plus excludepkgs, the kernel + ZFS hold. Every dnf
+          # run obeys it (dnf update, dnf-automatic). Never --disableexcludes
+          # an install or upgrade by hand: lifting is the runbook's
+          # "Lifting the kernel hold".
+          [main]
+          gpgcheck=1
+          installonly_limit=3
+          clean_requirements_on_remove=True
+          best=True
+          skip_if_unavailable=False
+          excludepkgs={{ junkyard_dnf_hold }}
+
+    # kernel-install reads this. UPDATEDEFAULT=yes would make any newly
+    # installed kernel the default boot entry.
+    - name: New kernels don't become the default
+      ansible.builtin.copy:
+        dest: /etc/sysconfig/kernel
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # =====================================================
+          # MANAGED BY ANSIBLE. DO NOT EDIT THIS FILE ON THE HOST
+          # =====================================================
+
+          # Source: lab repo, playbooks/junkyard.yml
+          # The boot kernel is pinned by the play (grubby), not by install order.
+          UPDATEDEFAULT=no
+          DEFAULTKERNEL=kernel-core
+
+    # ---------- Lifting the hold (only with --tags zfs_upgrade) ----------
+    # Before the pin checks below: on a lift, junkyard_boot_kernel already
+    # names the new kernel, which these tasks install.
+    - name: Lift the kernel + ZFS hold
+      tags: [never, zfs_upgrade]
+      block:
+        - name: Read pool health
+          ansible.builtin.command: zpool status
+          register: junkyard_zpool
+          changed_when: false
+          check_mode: false
+
+        - name: Refuse unless every pool is healthy and idle
+          ansible.builtin.assert:
+            that:
+              - "'DEGRADED' not in junkyard_zpool.stdout"
+              - "'FAULTED' not in junkyard_zpool.stdout"
+              - "'UNAVAIL' not in junkyard_zpool.stdout"
+              - "'in progress' not in junkyard_zpool.stdout"
+            fail_msg: "A pool is unhealthy, scrubbing or resilvering. Lift the hold later."
+
+        # dnf upgrade, not the dnf module's state: latest, so the kernel* glob
+        # only upgrades installed packages and never installs new kernel-*
+        # ones. strict=False: hold names that aren't installed (python3-pyzfs)
+        # would otherwise fail the whole command.
+        - name: Upgrade the held packages
+          ansible.builtin.command: "dnf -y --disableexcludes=main --setopt=strict=False upgrade {{ junkyard_dnf_hold }}"
+          register: junkyard_lift
+          changed_when: "'Nothing to do' not in junkyard_lift.stdout"
+
+    # ---------- The pinned boot kernel ----------
+    - name: Look for the pinned kernel
+      ansible.builtin.stat:
+        path: "/boot/vmlinuz-{{ junkyard_boot_kernel }}"
+      register: junkyard_kernel_file
+      tags: [zfs_upgrade]
+
+    - name: Refuse to continue without the pinned kernel
+      ansible.builtin.assert:
+        that: junkyard_kernel_file.stat.exists
+        fail_msg: "{{ junkyard_boot_kernel }} isn't installed. Check junkyard_boot_kernel."
+      tags: [zfs_upgrade]
+
+    # weak-modules links kmod-zfs into each kernel of the same kABI (RHEL
+    # minor). No zfs module = the pool won't import after the next reboot.
+    - name: Read the pinned kernel's zfs module version
+      ansible.builtin.command: "modinfo -k {{ junkyard_boot_kernel }} -F version zfs"
+      register: junkyard_kmod_version
+      changed_when: false
+      check_mode: false
+      tags: [zfs_upgrade]
+
+    - name: Read the zfs userland version  # noqa: command-instead-of-module
+      ansible.builtin.command: rpm -q --qf '%{VERSION}' zfs
+      register: junkyard_zfs_version
+      changed_when: false
+      check_mode: false
+      tags: [zfs_upgrade]
+
+    - name: Module and userland match
+      ansible.builtin.assert:
+        that: junkyard_kmod_version.stdout.split('-')[0] == junkyard_zfs_version.stdout
+        fail_msg: "zfs module {{ junkyard_kmod_version.stdout }} for {{ junkyard_boot_kernel }} doesn't match zfs userland {{ junkyard_zfs_version.stdout }}."
+      tags: [zfs_upgrade]
+
+    - name: Read the default boot kernel
+      ansible.builtin.command: grubby --default-kernel
+      register: junkyard_default_kernel
+      changed_when: false
+      check_mode: false
+      tags: [zfs_upgrade]
+
+    - name: Boot the pinned kernel by default
+      ansible.builtin.command: "grubby --set-default /boot/vmlinuz-{{ junkyard_boot_kernel }}"
+      when: junkyard_default_kernel.stdout != '/boot/vmlinuz-' ~ junkyard_boot_kernel
+      changed_when: true
+      tags: [zfs_upgrade]
+
+    # The boot check names the pinned kernel, so a lift updates it too.
+    - name: Boot check script
+      ansible.builtin.copy:
+        dest: /usr/local/libexec/junkyard-boot-check
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/bin/bash
+          # =====================================================
+          # MANAGED BY ANSIBLE. DO NOT EDIT THIS FILE ON THE HOST
+          # =====================================================
+
+          # Source: lab repo, playbooks/junkyard.yml
+          # At boot: is the pinned kernel running, and does ZFS load? A priority 1
+          # Pushover if not. (The pool import check comes with the pool.)
+          expected="{{ junkyard_boot_kernel }}"
+          # (No bash array length here: its syntax opens a Jinja comment.)
+          problems=""
+          [ "$(uname -r)" = "$expected" ] || problems+="Booted $(uname -r), expected $expected."$'\n'
+          modprobe zfs 2>/dev/null || problems+="The zfs module won't load."$'\n'
+          if [ -n "$problems" ]; then
+              printf '%sRunbook section 8.\n' "$problems" \
+                  | /usr/local/bin/pushover -a junkyard -p 1 -t "junkyard boot check failed"
+              exit 1
+          fi
+      tags: [zfs_upgrade]
+
+    # ---------- ZFS hostid ----------
+    # Never overwritten: if /etc/hostid exists with another value, the check
+    # below fails rather than silently changing what the pool expects.
+    - name: ZFS hostid
+      ansible.builtin.command: "zgenhostid {{ junkyard_hostid }}"
+      args:
+        creates: /etc/hostid
+
+    - name: Read the hostid
+      ansible.builtin.command: hostid
+      register: junkyard_hostid_now
+      changed_when: false
+      check_mode: false
+
+    - name: hostid matches the repo
+      ansible.builtin.assert:
+        that: junkyard_hostid_now.stdout == junkyard_hostid
+        fail_msg: "hostid is {{ junkyard_hostid_now.stdout }}, the repo says {{ junkyard_hostid }}."
+      when: not ansible_check_mode
+
+    # ---------- Packages ----------
+    # (In --check on a first run EPEL and the COPR aren't there yet: failures
+    # ignored in check mode only.)
+    - name: Base packages
+      ansible.builtin.dnf:
+        name: "{{ junkyard_packages }}"
+        state: present
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    - name: Cockpit (no weak deps)
+      ansible.builtin.dnf:
+        name: "{{ junkyard_cockpit_packages }}"
+        state: present
+        install_weak_deps: false
+
+    # ---------- Updates and alerts ----------
+    # All errata (RHEL's updates within a minor are conservative, and the
+    # risky packages are held), applied daily, never an automatic reboot.
+    - name: dnf-automatic settings
+      ansible.builtin.copy:
+        dest: /etc/dnf/automatic.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # =====================================================
+          # MANAGED BY ANSIBLE. DO NOT EDIT THIS FILE ON THE HOST
+          # =====================================================
+
+          # Source: lab repo, playbooks/junkyard.yml
+          # Runs from dnf-automatic.timer (daily, about 06:00). It obeys the
+          # kernel + ZFS hold in dnf.conf. A failed run sends Pushover
+          # (junkyard-alert@.service). Output is in the journal.
+          [commands]
+          upgrade_type = default
+          random_sleep = 0
+          network_online_timeout = 60
+          download_updates = yes
+          apply_updates = yes
+          reboot = never
+
+          [emitters]
+          emit_via = stdio
+
+          [base]
+          debuglevel = 1
+
+    - name: Lab file directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /usr/local/libexec
+        - /etc/systemd/system/dnf-automatic.service.d
+
+    - name: Alert and watcher units
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/junkyard/{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: junkyard-alert@.service, dest: /etc/systemd/system/junkyard-alert@.service, mode: "0644" }
+        - { src: junkyard-boot-check.service, dest: /etc/systemd/system/junkyard-boot-check.service, mode: "0644" }
+        - { src: dnf-automatic-alert.conf, dest: /etc/systemd/system/dnf-automatic.service.d/10-lab-alert.conf, mode: "0644" }
+        - { src: zfs-kmod-watch, dest: /usr/local/libexec/zfs-kmod-watch, mode: "0755" }
+        - { src: zfs-kmod-watch.service, dest: /etc/systemd/system/zfs-kmod-watch.service, mode: "0644" }
+        - { src: zfs-kmod-watch.timer, dest: /etc/systemd/system/zfs-kmod-watch.timer, mode: "0644" }
+      loop_control:
+        label: "{{ item.dest }}"
+
+    # (In --check on a first run the units don't exist yet: failures ignored
+    # in check mode only.)
+    - name: Enable dnf-automatic, the kmod watcher and the boot check
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        daemon_reload: true
+      loop:
+        - dnf-automatic.timer
+        - zfs-kmod-watch.timer
+        - junkyard-boot-check.service
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    - name: Start the timers
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: started
+      loop:
+        - dnf-automatic.timer
+        - zfs-kmod-watch.timer
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    # ---------- SSH ----------
+    # exclusive: any key not in private_ssh_authorized_keys (lab-private) is removed. If this
+    # breaks desk's key, the check below stops the play while password login
+    # still works.
+    - name: authorized_keys for richard
+      ansible.posix.authorized_key:
+        user: richard
+        key: "{{ private_ssh_authorized_keys | join('\n') }}"
+        exclusive: true
+        state: present
+
+    - name: Check key login from desk (before touching sshd)
+      ansible.builtin.command: "{{ junkyard_ssh_check }}"
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      check_mode: false
+
+    # sshd keeps the first value it reads for each setting, and sshd_config
+    # includes sshd_config.d/*.conf first. 00- sorts ahead of RHEL's own
+    # drop-ins (50-redhat.conf, and the installer's 01-permitrootlogin.conf
+    # when root SSH login was allowed).
+    - name: sshd hardening drop-in
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/00-lab-hardening.conf
+        owner: root
+        group: root
+        mode: "0600"
+        validate: /usr/sbin/sshd -t -f %s
+        content: |
+          # =====================================================
+          # MANAGED BY ANSIBLE. DO NOT EDIT THIS FILE ON THE HOST
+          # =====================================================
+
+          # Source: lab repo, playbooks/junkyard.yml
+          # Keys only, no root, only richard. No X11: headless.
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin no
+          AllowUsers richard
+          X11Forwarding no
+      notify: Reload sshd
+
+    - name: Apply the sshd change now
+      ansible.builtin.meta: flush_handlers
+
+    - name: Check key login from desk (after the sshd reload)
+      ansible.builtin.command: "{{ junkyard_ssh_check }}"
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      check_mode: false
+
+    # ---------- Storage ----------
+    # fstab only (state: present); the new options apply at the next boot.
+    # Remounting live isn't safe here: /home moves to a new LV by hand
+    # (runbook), and a tmpfs over /tmp would hide running programs' sockets.
+    # /home by its LV path, so the line follows the LV named home.
+    - name: /home and /tmp in fstab
+      ansible.posix.mount:
+        path: "{{ item.path }}"
+        src: "{{ item.src }}"
+        fstype: "{{ item.fstype }}"
+        opts: "{{ item.opts }}"
+        dump: "0"
+        passno: "0"
+        state: present
+      loop:
+        - { path: /home, src: "/dev/mapper/{{ junkyard_vg }}-home", fstype: xfs, opts: "defaults,nodev,nosuid,x-systemd.device-timeout=0" }
+        - { path: /tmp, src: tmpfs, fstype: tmpfs, opts: "defaults,nodev,nosuid,noexec,size=4G,mode=1777" }
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: LV sizes (grow only)
+      community.general.lvol:
+        vg: "{{ junkyard_vg }}"
+        lv: "{{ item.lv }}"
+        size: "{{ item.size }}"
+        resizefs: true
+        shrink: false
+      loop: "{{ junkyard_lvs }}"
+      loop_control:
+        label: "{{ item.lv }} -> {{ item.size }}"
+
+    # ---------- Services ----------
+    # Behind nuc's Caddy the browser's Origin is junkyard-pit, not junkyard.
+    # Without this, the login page loads but Cockpit rejects the WebSocket
+    # ("Connection failed").
+    - name: Cockpit allowed origins
+      ansible.builtin.copy:
+        dest: /etc/cockpit/cockpit.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # =====================================================
+          # MANAGED BY ANSIBLE. DO NOT EDIT THIS FILE ON THE HOST
+          # =====================================================
+
+          # Source: lab repo, playbooks/junkyard.yml
+          [WebService]
+          Origins = https://junkyard-pit.{{ private_domain }} wss://junkyard-pit.{{ private_domain }}
+      notify: Restart Cockpit
+
+    - name: Cockpit socket
+      ansible.builtin.systemd:
+        name: cockpit.socket
+        enabled: true
+        state: started
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    # The package ships two units that run the same thing, node_exporter.service
+    # and prometheus-node-exporter.service. Only the second is used (as on
+    # desk): enabling both would fight over port 9100.
+    - name: node-exporter options
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/node-exporter/prometheus-node-exporter"
+        dest: /etc/default/prometheus-node-exporter
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart node-exporter
+
+    - name: Enable node-exporter
+      ansible.builtin.systemd:
+        name: prometheus-node-exporter.service
+        enabled: true
+        state: started
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    # ---------- Firewall ----------
+    # Rules first, then remove the open services, so SSH is never closed.
+    - name: Firewall rich rules (public zone)
+      ansible.posix.firewalld:
+        zone: public
+        rich_rule: "{{ item }}"
+        permanent: true
+        immediate: true
+        state: enabled
+      loop: "{{ junkyard_fw_rich_rules }}"
+
+    - name: Close the services RHEL opens to everyone
+      ansible.posix.firewalld:
+        zone: public
+        service: "{{ item }}"
+        permanent: true
+        immediate: true
+        state: disabled
+      loop: "{{ junkyard_fw_services_removed }}"
+
+    - name: Check key login from desk (after the firewall change)
+      ansible.builtin.command: "{{ junkyard_ssh_check }}"
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      check_mode: false
+
+  handlers:
+    - name: Reload sshd
+      ansible.builtin.systemd:
+        name: sshd
+        state: reloaded
+
+    # cockpit.service reads cockpit.conf at start; the socket starts it again
+    # on the next connection. (In --check on a first run neither unit exists
+    # yet: failures ignored in check mode only.)
+    - name: Restart Cockpit
+      ansible.builtin.systemd:
+        name: cockpit.service
+        state: restarted
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    - name: Restart node-exporter
+      ansible.builtin.systemd:
+        name: prometheus-node-exporter.service
+        state: restarted
+      ignore_errors: "{{ ansible_check_mode }}"

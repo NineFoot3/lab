@@ -1,0 +1,7 @@
+# env exposed to all containers
+# host-specific vars will override these as needed
+stack_env:
+  tz: "America/Chicago"
+  umask: "002"
+  uid: "1000"        # normal Linux user
+  gid: "1000"        # normal Linux group (also the uid/gid the CIFS mounts present)

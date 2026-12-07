@@ -1,0 +1,149 @@
+# Kiwix ZIM updater on nuc: pinned script, wrapper, timer, failure alert.
+#
+# Check first, then deploy (nuc only):
+#   labup kiwix --check --diff -K
+#   labup kiwix --diff -K
+# The play refuses to run from 04:00 to 05:59.
+#
+# What it sets up:
+#   - kiwix-zim-updater, pinned to one commit in the existing clone
+#   - /usr/local/bin/kiwix-zim-update (files/kiwix/): runs the updater with -u so it
+#     never updates itself, checks its output for failures (the updater exits 0 on
+#     several real failures), and restarts kiwix-server only if a ZIM was downloaded
+#   - kiwix-zim-update.service, runs as richard
+#   - kiwix-zim-update.timer, first Saturday of the month at 07:00
+#   - kiwix-zim-update-alert.service, a priority 1 Pushover when the service fails
+#   - /etc/kiwix-zim-update.conf (root only): the Pushover token for the app "kiwix".
+#     It is not in /etc/pushover.conf so the token stays on nuc and Borg's config is untouched
+#
+# Updating the updater: Renovate lists a new upstream tag on the Dependency Dashboard.
+# Read what changed upstream before approving. By hand: change kiwix_updater_tag and
+# kiwix_updater_version together.
+# Needs /usr/local/bin/pushover (deployed by pushover.yml) and vault_pushover_token_kiwix.
+
+- name: Kiwix ZIM updater (pinned script, timer, failure alert)
+  hosts: nuc
+  become: true
+  vars:
+    kiwix_user: richard
+    kiwix_updater_dir: /home/richard/gits/kiwix-zim-updater
+    # Renovate bumps these two together (see renovate.json5). Keep them adjacent
+    kiwix_updater_tag: v3.5
+    kiwix_updater_version: b7512275375f0391a6d7d36b9c6dc0f77578d455
+    kiwix_zim_dir: /mnt/storage/kiwix/zim
+    kiwix_container: kiwix-server
+
+  tasks:
+    - name: Refuse to deploy during the backup window (04:00 to 05:59)
+      ansible.builtin.assert:
+        that: ansible_facts['date_time']['hour'] | int not in [4, 5]
+        fail_msg: "It is {{ ansible_facts['date_time']['hour'] }}h on {{ inventory_hostname }}. Do not deploy between 04:00 and 06:00."
+      when: not ansible_check_mode
+
+    - name: Look for the Pushover sender
+      ansible.builtin.stat:
+        path: /usr/local/bin/pushover
+      register: kiwix_pushover_bin
+
+    - name: Refuse to continue without the Pushover sender
+      ansible.builtin.assert:
+        that: kiwix_pushover_bin.stat.exists
+        fail_msg: "/usr/local/bin/pushover is missing on {{ inventory_hostname }}. Run: labup pushover --limit {{ inventory_hostname }} -K"
+
+    # ---------- The updater, pinned ----------
+    # Runs as the login user (richard), not root, so the clone keeps its owner.
+    # Fails instead of overwriting if the clone has local changes.
+    - name: kiwix-zim-updater pinned to one commit
+      ansible.builtin.git:
+        repo: https://github.com/jojo2357/kiwix-zim-updater.git
+        dest: "{{ kiwix_updater_dir }}"
+        version: "{{ kiwix_updater_version }}"
+      become: false
+
+    # ---------- Wrapper and Pushover config ----------
+    - name: Kiwix update wrapper
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/kiwix/kiwix-zim-update"
+        dest: /usr/local/bin/kiwix-zim-update
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Pushover config for the Kiwix alert
+      ansible.builtin.copy:
+        dest: /etc/kiwix-zim-update.conf
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          PUSHOVER_USER={{ vault_pushover_user }}
+          PUSHOVER_TOKEN_KIWIX={{ vault_pushover_token_kiwix }}
+      no_log: true
+
+    # ---------- systemd units ----------
+    # TimeoutStartSec=20h: a start at 07:00 is stopped by 03:00, before the 04:00 backup window.
+    - name: Kiwix units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: kiwix-zim-update.service
+          content: |
+            [Unit]
+            Description=Update Kiwix ZIM files
+            After=network-online.target
+            Wants=network-online.target
+            OnFailure=kiwix-zim-update-alert.service
+
+            [Service]
+            Type=oneshot
+            User={{ kiwix_user }}
+            WorkingDirectory={{ kiwix_updater_dir }}
+            Environment=KIWIX_UPDATER_DIR={{ kiwix_updater_dir }}
+            Environment=KIWIX_ZIM_DIR={{ kiwix_zim_dir }}
+            Environment=KIWIX_CONTAINER={{ kiwix_container }}
+            ExecStart=/usr/local/bin/kiwix-zim-update
+            TimeoutStartSec=20h
+            Nice=10
+            NoNewPrivileges=true
+            PrivateTmp=true
+        - name: kiwix-zim-update-alert.service
+          content: |
+            [Unit]
+            Description=Pushover alert for a failed Kiwix ZIM update
+
+            [Service]
+            Type=oneshot
+            Environment=PUSHOVER_CONF=/etc/kiwix-zim-update.conf
+            ExecStart=/usr/local/bin/pushover -a kiwix -p 1 -t "Kiwix ZIM update failed" "On %H. See: journalctl -u kiwix-zim-update.service"
+        - name: kiwix-zim-update.timer
+          content: |
+            [Unit]
+            Description=Update Kiwix ZIM files on the first Saturday of the month
+
+            [Timer]
+            OnCalendar=Sat *-*-1..7 07:00:00
+            Persistent=true
+            Unit=kiwix-zim-update.service
+
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+      register: kiwix_units
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: kiwix_units.changed  # noqa: no-handler
+
+    # In check mode the timer file does not exist yet on a first run, so enabling it would fail.
+    - name: Enable the Kiwix timer
+      ansible.builtin.systemd:
+        name: kiwix-zim-update.timer
+        enabled: true
+        state: started
+      when: not (ansible_check_mode and kiwix_units.changed)

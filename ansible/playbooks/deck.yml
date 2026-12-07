@@ -1,0 +1,212 @@
+# ~/git/lab/ansible/playbooks/deck.yml
+- name: Deck containers
+  hosts: deck
+  tasks:
+    - name: smartctl-exporter
+      community.docker.docker_container:
+        name: smartctl-exporter
+        image: prometheuscommunity/smartctl-exporter@sha256:a76e08dbf5db4781fefd1ed81c65ad46ae8d2849dae6b6d3acebcde2fc4e59d6
+        hostname: smartctl-exporter
+        cpus: 1
+        memory: 512m
+        capabilities:
+          - SYS_RAWIO
+          - SYS_ADMIN
+        devices:
+          - /dev/nvme0:/dev/nvme0
+        user: root
+        read_only: true
+        tmpfs:
+          - /tmp
+        ports:
+          - "9633:9633"
+        restart_policy: unless-stopped
+        state: started
+
+    - name: alloy
+      community.docker.docker_container:
+        name: alloy
+        image: grafana/alloy:v1.22.0
+        hostname: alloy
+        cpus: 0.5
+        memory: 256m
+        user: root
+        volumes:
+          - /srv/containers/alloy/config.alloy:/etc/alloy/config.alloy:ro
+          - /var/log/journal:/var/log/journal:ro
+          - /run/log/journal:/run/log/journal:ro
+          - /etc/machine-id:/etc/machine-id:ro
+        command:
+          - run
+          - /etc/alloy/config.alloy
+          - --server.http.listen-addr=0.0.0.0:12345
+        restart_policy: unless-stopped
+        state: started
+
+    - name: portainer-agent
+      community.docker.docker_container:
+        name: portainer-agent
+        image: portainer/agent:3.1.0
+        hostname: portainer-agent
+        ports:
+          - "9001:9001"
+        volumes:
+          - /var/run/docker.sock:/var/run/docker.sock
+          - /var/lib/docker/volumes:/var/lib/docker/volumes
+        restart_policy: always
+        state: started
+
+    # tdarr data must be owned by stack_env.uid/gid (it used to run as the NAS uid).
+    # Dry run first: only stop tdarr when something actually needs a chown.
+    - name: tdarr data ownership (check only)
+      ansible.builtin.file:
+        path: /srv/containers/tdarr
+        owner: "{{ stack_env.uid }}"
+        group: "{{ stack_env.gid }}"
+        recurse: true
+      become: true
+      check_mode: true
+      register: tdarr_ownership
+      tags: [needs_sudo]
+
+    # Plain docker stop: docker_container with only name + state: stopped plans a
+    # stop/remove/create here (wipes tdarr's env until the next task).
+    - name: Stop tdarr before changing ownership
+      ansible.builtin.command: docker stop tdarr
+      changed_when: true
+      when: tdarr_ownership.changed  # noqa: no-handler
+      tags: [needs_sudo]
+
+    - name: tdarr data ownership
+      ansible.builtin.file:
+        path: /srv/containers/tdarr
+        owner: "{{ stack_env.uid }}"
+        group: "{{ stack_env.gid }}"
+        recurse: true
+      become: true
+      when: tdarr_ownership.changed  # noqa: no-handler
+      tags: [needs_sudo]
+
+    - name: tdarr
+      community.docker.docker_container:
+        name: tdarr
+        image: ghcr.io/haveagitgat/tdarr:3.11.00
+        hostname: tdarr
+        cpus: 1
+        memory: 2g
+        ports:
+          - "8265:8265" # webUI port
+          - "8266:8266" # server port
+        env:
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+          UMASK_SET: "{{ stack_env.umask }}"
+          serverIP: "0.0.0.0"
+          serverPort: "8266"
+          webUIPort: "8265"
+          internalNode: "false"
+          inContainer: "true"
+          ffmpegVersion: "7"
+          nodeName: "orchestrator"
+          auth: "true"
+          openBrowser: "false"
+          maxLogSizeMB: "10"
+        volumes:
+          - /srv/containers/tdarr/server:/app/server
+          - /srv/containers/tdarr/configs:/app/configs
+          - /srv/containers/tdarr/logs:/app/logs
+          - /mnt/storage/media/tv:/tv
+          - /mnt/storage/media/tv-high:/tv-high
+          - /mnt/storage/media/movies:/movies
+          - /mnt/storage/media/movies-high:/movies-high
+          - /mnt/storage/media/anime:/anime
+          - /mnt/storage/media/youtube/shows:/youtube-shows
+          - /mnt/storage/media/youtube/musicvideos:/youtube-musicvideos
+          - /mnt/storage/media/youtube/audioonly:/youtube-audioonly
+          - /mnt/storage/media/tdarr_workshop:/temp
+        restart_policy: unless-stopped
+        state: started
+
+    - name: forgejo-runner directory
+      ansible.builtin.file:
+        path: /srv/containers/forgejo-runner
+        state: directory
+        mode: "0755"
+
+    - name: forgejo-runner config
+      ansible.builtin.copy:
+        dest: /srv/containers/forgejo-runner/config.yml
+        mode: "0600"
+        content: |
+          log:
+            level: info
+            job_level: info
+          runner:
+            file: .runner
+            capacity: 1
+            env_file: .env
+            timeout: 3h
+            shutdown_timeout: 3h
+            insecure: false
+            fetch_timeout: 30s
+            fetch_interval: 2s
+            report_interval: 1s
+            labels:
+              - "docker:docker://node:22-bookworm"
+          cache:
+            enabled: true
+          container:
+            network: ""
+            enable_ipv6: false
+            privileged: false
+            docker_host: "-"
+            force_pull: false
+            force_rebuild: false
+          server:
+            connections:
+              forgejo:
+                url: "https://git.{{ private_domain }}/"
+                uuid: "{{ vault_forgejo_runner_uuid }}"
+                token: "{{ vault_forgejo_runner_secret }}"
+      register: runner_config
+      no_log: true
+
+    - name: forgejo-runner
+      community.docker.docker_container:
+        name: forgejo-runner
+        image: code.forgejo.org/forgejo/runner:13.3.0
+        hostname: forgejo-runner
+        cpus: 1
+        memory: 512m
+        working_dir: /data
+        groups:
+          # group of /var/run/docker.sock on deck
+          - "955"
+        env:
+          TZ: "{{ stack_env.tz }}"
+        command:
+          - forgejo-runner
+          - daemon
+          - --config
+          - config.yml
+        volumes:
+          - /srv/containers/forgejo-runner:/data
+          - /var/run/docker.sock:/var/run/docker.sock
+        restart: "{{ runner_config.changed }}"
+        restart_policy: unless-stopped
+        state: started
+
+    # Last on purpose: removes the images left behind by updates in this run.
+    # Not supported in check mode, so --check (and the drift check) skips it.
+    - name: Remove images no container uses
+      community.docker.docker_prune:
+        images: true
+        images_filters:
+          dangling: false  # all unused images, same as docker image prune -a
+      register: image_prune
+
+    - name: Space freed by the image prune
+      ansible.builtin.debug:
+        msg: "Removed {{ image_prune.images | length }} image(s), freed {{ image_prune.images_space_reclaimed | human_readable }}"
+      when: image_prune is not skipped

@@ -1,0 +1,9 @@
+# plaintext secrets
+.env
+.vault-pass
+
+# ansible
+*.retry
+
+# AI notes: kept in lab-private, symlinked here
+/CLAUDE.md

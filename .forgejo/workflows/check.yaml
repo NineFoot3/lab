@@ -1,0 +1,57 @@
+on: [push]
+jobs:
+  check:
+    runs-on: docker
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      # Vault files live in lab-private (Forgejo only), never in this repo,
+      # not even encrypted: this one is public.
+      - name: No vault files in this repo
+        run: |
+          found=$(git ls-files | grep -E '(^|/)vault\.yml$' || true)
+          if [ -n "$found" ]; then
+            echo "Vault files belong in lab-private, not here:"
+            echo "$found"
+            exit 1
+          fi
+
+      - name: Install ansible
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq python3-venv python3-pip > /dev/null
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q 'ansible-core>=2.19,<2.20'
+          /tmp/venv/bin/ansible-galaxy collection install -r ansible/requirements.yml
+
+      # Without lab-private: --syntax-check doesn't need its variables. The
+      # dummy password file only satisfies ansible.cfg's vault_password_file.
+      - name: Syntax check every playbook
+        run: |
+          echo dummy > /tmp/vault-pass
+          export ANSIBLE_VAULT_PASSWORD_FILE=/tmp/vault-pass
+          cd ansible
+          for p in playbooks/*.yml; do
+            echo "== $p"
+            /tmp/venv/bin/ansible-playbook "$p" --syntax-check
+          done
+
+      - name: Lint (warn-only, a failure here does not fail the check)
+        continue-on-error: true
+        run: |
+          export ANSIBLE_VAULT_PASSWORD_FILE=/tmp/vault-pass
+          export PATH=/tmp/venv/bin:$PATH
+          pip install -q 'ansible-core>=2.19,<2.20' ansible-lint
+          cd ansible
+          ansible-lint --format=pep8 playbooks/
+
+      - name: Pushover on failure
+        if: failure()
+        env:
+          PUSHOVER_USER: ${{ secrets.PUSHOVER_USER }}
+          PUSHOVER_TOKEN_CI: ${{ secrets.PUSHOVER_TOKEN_CI }}
+        run: |
+          umask 077
+          printf 'PUSHOVER_USER=%s\nPUSHOVER_TOKEN_CI=%s\n' "$PUSHOVER_USER" "$PUSHOVER_TOKEN_CI" > /tmp/pushover.conf
+          PUSHOVER_CONF=/tmp/pushover.conf bash ansible/files/pushover/pushover -a ci -t "lab check failed" -u "${{ github.server_url }}/${{ github.repository }}/actions" "Commit ${GITHUB_SHA:0:7} on ${GITHUB_REF_NAME}"

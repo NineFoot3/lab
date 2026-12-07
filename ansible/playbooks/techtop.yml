@@ -1,0 +1,517 @@
+- name: Techtop containers
+  hosts: techtop
+  tasks:
+    # Verifies 'BECOME' is on. Will halt task processing if not
+    - name: Verify sudo works before changing anything
+      ansible.builtin.ping:
+      become: true
+      tags: [always, needs_sudo]
+
+    - name: dc1_default network
+      community.docker.docker_network:
+        name: dc1_default
+        state: present
+
+    - name: Matrix network
+      community.docker.docker_network:
+        name: matrix
+
+    # gluetun control server auth. Least privilege: each key gets only the routes
+    # its client calls; every other route is refused.
+    - name: gluetun auth directory
+      ansible.builtin.file:
+        path: /srv/containers/gluetun/auth
+        state: directory
+        mode: "0700"
+
+    - name: gluetun auth config
+      ansible.builtin.copy:
+        dest: /srv/containers/gluetun/auth/config.toml
+        mode: "0600"
+        content: |
+          [[roles]]
+          name = "qbittorrent port-sync mod"
+          routes = ["GET /v1/portforward"]
+          auth = "apikey"
+          apikey = "{{ vault_gluetun_gsp_apikey }}"
+
+          [[roles]]
+          name = "homarr"
+          routes = ["GET /v1/vpn/status", "GET /v1/publicip/ip"]
+          auth = "apikey"
+          apikey = "{{ vault_gluetun_homarr_apikey }}"
+      register: gluetun_auth
+      no_log: true
+
+    - name: gluetun
+      community.docker.docker_container:
+        name: gluetun
+        image: qmcgaw/gluetun:v3.41.3
+        hostname: gluetun
+        cpus: 2.0
+        memory: 512m
+        capabilities:
+          - NET_ADMIN
+        devices:
+          - /dev/net/tun:/dev/net/tun
+        env:
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+          VPN_SERVICE_PROVIDER: "{{ vault_gluetun_vpn }}"
+          OPENVPN_USER: "{{ vault_gluetun_user }}"
+          OPENVPN_PASSWORD: "{{ vault_gluetun_pass }}"
+          # Port-forwarding regions; gluetun picks a random server from all of them, so one region going down doesn't take qBit offline.
+          SERVER_REGIONS: "{{ private_vpn_regions }}"  # lab-private
+          UPDATER_PERIOD: "12h"
+          UPDATER_VPN_SERVICE_PROVIDERS: "{{ vault_gluetun_vpn }}"
+          VPN_PORT_FORWARDING: "on"
+          VPN_PORT_FORWARDING_PROVIDER: "{{ vault_gluetun_vpn }}"
+        ports:
+          - "8080:8080"      # qBit web gui
+          - "6881:6881"      # qBit P2P tcp
+          - "6881:6881/udp"  # qBit P2P udp
+          - "8000:8000"      # gluetun control server, for Homarr on nuc (API key per role)
+        volumes:
+          - /srv/containers/gluetun:/gluetun
+        networks:
+          - name: dc1_default
+        # gluetun reads auth/config.toml only at startup
+        restart: "{{ gluetun_auth.changed }}"
+        restart_policy: unless-stopped
+        state: started
+      register: gluetun
+      no_log: true
+
+    - name: qbittorrent
+      community.docker.docker_container:
+        name: qbittorrent
+        image: lscr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls491
+        cpus: 2.0
+        memory: 1g
+        network_mode: "container:gluetun"
+        env:
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+          WEBUI_PORT: "8080"
+          TORRENTING_PORT: "6881"
+          # Port-sync mod: sets qBittorrent's listening port to gluetun's forwarded port.
+          # Its defaults are used on purpose: gluetun API at http://localhost:8000
+          # (gluetun's default control server), checked every 60s.
+          # The mod has no version tags, so it's digest-pinned (tag kept for Renovate).
+          DOCKER_MODS: "ghcr.io/t-anc/gsp-qbittorent-gluetun-sync-port-mod:main@sha256:d2d281ee7bbd86e298955f19241fc65625e86b56b603210a3eeb518763996a1b"
+          GSP_GTN_API_KEY: "{{ vault_gluetun_gsp_apikey }}"
+          GSP_QBT_USERNAME: "{{ vault_qbittorrent_user }}"
+          GSP_QBT_PASSWORD: "{{ vault_qbittorrent_pass }}"
+        volumes:
+          - /srv/containers/qbittorrent:/config
+          - /mnt/storage/qbittorrent:/downloads
+        # Shares gluetun's network namespace, which is gone after gluetun restarts
+        # or is recreated (a port or env change), so qbittorrent is recreated with it.
+        recreate: "{{ gluetun.changed }}"
+        restart_policy: unless-stopped
+        state: started
+      no_log: true
+
+    - name: plex
+      community.docker.docker_container:
+        name: plex
+        image: lscr.io/linuxserver/plex:1.43.6.11212-fa660d0cd-ls336
+        hostname: plex
+        network_mode: host
+        cpus: 10.0
+        memory: 16g
+        env:
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+          VERSION: "docker"
+        devices:
+          - /dev/dri:/dev/dri  # Intel Quick Sync
+        volumes:
+          - /srv/containers/plex:/config
+          - /mnt/storage/media/tv:/tv
+          - /mnt/storage/media/tv-high:/tv-high
+          - /mnt/storage/media/movies:/movies
+          - /mnt/storage/media/movies-high:/movies-high
+          - /mnt/storage/media/anime:/anime
+          - /mnt/storage/media/youtube/shows:/youtube
+          - /mnt/storage/media/youtube/bedtime:/bedtime
+          - /mnt/storage/media/youtube/musicvideos:/music-videos
+          - /mnt/storage/media/youtube/audioonly:/yt-audioonly
+        restart_policy: unless-stopped
+        state: started
+
+    - name: tautulli
+      community.docker.docker_container:
+        name: tautulli
+        image: lscr.io/linuxserver/tautulli:v2.19.1-ls254
+        hostname: tautulli
+        cpus: 1
+        memory: 256m
+        ports:
+          - "8181:8181"
+        env:
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+        volumes:
+          - /srv/containers/tautulli:/config
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: started
+
+    - name: prowlarr
+      community.docker.docker_container:
+        name: prowlarr
+        image: lscr.io/linuxserver/prowlarr:3.1.0.5799-ls171
+        hostname: prowlarr
+        cpus: 1
+        memory: 512m
+        ports:
+          - "9696:9696"
+        env:
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+        volumes:
+          - /srv/containers/prowlarr:/config
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: started
+
+    - name: watcharr
+      community.docker.docker_container:
+        name: watcharr
+        image: ghcr.io/sbondco/watcharr:v4.4.0
+        hostname: watcharr
+        memory: 6g
+        ports:
+          - "3080:3080"
+        volumes:
+          - /srv/containers/watcharr:/data
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: started
+
+    - name: portainer-agent
+      community.docker.docker_container:
+        name: portainer-agent
+        image: portainer/agent:3.1.0
+        hostname: portainer-agent
+        memory: 512m
+        ports:
+          - "9001:9001"
+        volumes:
+          - /var/run/docker.sock:/var/run/docker.sock
+          - /var/lib/docker/volumes:/var/lib/docker/volumes
+        restart_policy: always
+        state: started
+
+    - name: flaresolverr
+      community.docker.docker_container:
+        name: flaresolverr
+        image: ghcr.io/flaresolverr/flaresolverr:v3.5.2
+        hostname: flaresolverr
+        cpus: 1
+        memory: 512m
+        ports:
+          - "8191:8191"
+        env:
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: started
+
+    - name: sonarr
+      community.docker.docker_container:
+        name: sonarr
+        image: lscr.io/linuxserver/sonarr:4.0.20.3014-ls329
+        hostname: sonarr
+        cpus: 1
+        memory: 512m
+        ports:
+          - "8989:8989"
+        env:
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+        volumes:
+          - /srv/containers/sonarr:/config
+          - /mnt/storage/media/tv:/tv
+          - /mnt/storage/media/tv-high:/tv-high
+          - /mnt/storage/media/anime:/anime
+          - /mnt/storage/qbittorrent:/downloads
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: started
+
+    - name: radarr
+      community.docker.docker_container:
+        name: radarr
+        image: lscr.io/linuxserver/radarr:7.0.3.10918-ls329
+        hostname: radarr
+        cpus: 1
+        memory: 512m
+        ports:
+          - "7878:7878"
+        env:
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+        volumes:
+          - /srv/containers/radarr:/config
+          - /mnt/storage/media/movies:/movies
+          - /mnt/storage/media/movies-high:/movies-high
+          - /mnt/storage/qbittorrent:/downloads
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: started
+
+    - name: audiobookshelf
+      community.docker.docker_container:
+        name: audiobookshelf
+        image: ghcr.io/advplyr/audiobookshelf:2.38.0
+        hostname: audiobookshelf
+        cpus: 1
+        memory: 512m
+        ports:
+          - "13378:80"
+        env:
+          TZ: "{{ stack_env.tz }}"
+        volumes:
+          - /srv/containers/audiobookshelf:/config
+          - /mnt/storage/media/books-audio:/audiobooks
+          - /mnt/storage/media/podcasts:/podcasts
+          - /mnt/backups/audiobookshelf_metadata:/metadata
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: started
+
+    - name: pinchflat
+      community.docker.docker_container:
+        name: pinchflat
+        image: ghcr.io/kieraneglin/pinchflat@sha256:01b4f98aabaf3f5fe394213f7a32578c9e84e42080f52e2f8334021a4473b202
+        hostname: pinchflat
+        cpus: 2
+        memory: 512m
+        ports:
+          - "8945:8945"
+        env:
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+        volumes:
+          - /srv/containers/pinchflat:/config
+          - /mnt/storage/media/youtube:/downloads
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: started
+
+    - name: smartctl-exporter
+      community.docker.docker_container:
+        name: smartctl-exporter
+        image: prometheuscommunity/smartctl-exporter@sha256:a76e08dbf5db4781fefd1ed81c65ad46ae8d2849dae6b6d3acebcde2fc4e59d6
+        hostname: smartctl-exporter
+        cpus: 1
+        memory: 512m
+        capabilities:
+          - SYS_RAWIO  # to see manually-listed drives
+          - SYS_ADMIN  # to see I/O details
+        devices:
+          - /dev/nvme0:/dev/nvme0
+          - /dev/nvme1:/dev/nvme1
+        user: root
+        read_only: true
+        tmpfs:
+          - /tmp
+        ports:
+          - "9633:9633"
+        restart_policy: unless-stopped
+        state: started
+
+    - name: palworld
+      community.docker.docker_container:
+        name: palworld
+        # server is off; pin when it's turned back on
+        image: thijsvanloef/palworld-server-docker:latest
+        hostname: palworld
+        memory: 12g
+        stop_timeout: 30
+        ports:
+          - "8211:8211/udp"    # game port
+          - "27015:27015/udp"  # community servers list
+          - "8212:8212/tcp"    # REST API
+        env:
+          # Core server details
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+          PORT: "8211"
+          PLAYERS: "6"
+          ENABLE_PERF_THREADING_ARGS: "true"
+          WORKER_THREADS_SERVER: "4"
+          SERVER_PASSWORD: "{{ vault_palworld_server_pass }}"
+          COMMUNITY: "false"
+          SERVER_NAME: '"Greatest Palworld Server"'
+          SERVER_DESCRIPTION: '" "'
+          CROSSPLAY_PLATFORMS: '"(Steam,Xbox,PS5,Mac)"'
+          # Backups
+          BACKUP_ENABLED: "true"
+          BACKUP_CRON_EXPRESSION: "0 */6 * * *"
+          DELETE_OLD_BACKUPS: "true"
+          OLD_BACKUP_DAYS: "4"
+          # Auto pausing
+          AUTO_PAUSE_ENABLED: "true"
+          AUTO_PAUSE_TIMEOUT_EST: "30"
+          AUTO_PAUSE_LOG: "true"
+          LOG_FORMAT_TYPE: "plain"
+          # Auto reboot
+          AUTO_REBOOT_ENABLED: "true"
+          AUTO_REBOOT_CRON_EXPRESSION: "0 6 * * *"
+          AUTO_REBOOT_WARN_MINUTES: "5"
+          AUTO_REBOOT_EVEN_IF_PLAYERS_ONLINE: "false"
+          UPDATE_ON_BOOT: "true"
+          LOG_FILTER_ENABLED: "true"
+          # Administration
+          ADMIN_PASSWORD: "{{ vault_palworld_admin_pass }}"
+          REST_API_ENABLED: "true"
+          REST_API_PORT: "8212"
+          PAL_EGG_DEFAULT_HATCHING_TIME: "0"
+          # Discord
+          DISCORD_WEBHOOK_URL: "{{ vault_palworld_discord }}"
+          DISCORD_PRE_UPDATE_BOOT_MESSAGE_ENABLED: "true"
+          DISCORD_PRE_UPDATE_BOOT_MESSAGE: "Server is currently updating"
+          DISCORD_POST_UPDATE_BOOT_MESSAGE_ENABLED: "false"
+          DISCORD_POST_UPDATE_BOOT_MESSAGE: "Server update is complete"
+          DISCORD_PRE_START_MESSAGE_ENABLED: "true"
+          DISCORD_PRE_START_MESSAGE: "Server has started. See pinned discord comment on how to join"
+          DISCORD_PRE_SHUTDOWN_MESSAGE_ENABLED: "true"
+          DISCORD_PRE_SHUTDOWN_MESSAGE: "Server is shutting down"
+          DISCORD_POST_SHUTDOWN_MESSAGE_ENABLED: "true"
+          DISCORD_POST_SHUTDOWN_MESSAGE: "Server is now off"
+          DISCORD_PRE_BACKUP_MESSAGE_ENABLED: "false"
+          DISCORD_PRE_BACKUP_MESSAGE: "Creating backup"
+          DISCORD_POST_BACKUP_MESSAGE_ENABLED: "false"
+          DISCORD_POST_BACKUP_MESSAGE: "Backup made"
+          DISCORD_PRE_BACKUP_DELETE_MESSAGE_ENABLED: "false"
+          DISCORD_PRE_BACKUP_DELETE_MESSAGE: "Cleaning backups older than old_backup_days days old"
+          DISCORD_POST_BACKUP_DELETE_MESSAGE_ENABLED: "false"
+          DISCORD_POST_BACKUP_DELETE_MESSAGE: "Cleaned backups older than old_backup_days days old"
+          DISCORD_ERR_BACKUP_DELETE_MESSAGE_ENABLED: "true"
+          DISCORD_ERR_BACKUP_DELETE_MESSAGE: "Cleaning backups failed. Must be an integer"
+          DISCORD_PLAYER_JOIN_MESSAGE_ENABLED: "true"
+          DISCORD_PLAYER_JOIN_MESSAGE: "player_name joined"
+          DISCORD_PLAYER_LEAVE_MESSAGE_ENABLED: "true"
+          DISCORD_PLAYER_LEAVE_MESSAGE: "player_name left"
+        volumes:
+          - /srv/containers/palworld:/palworld/
+        restart_policy: unless-stopped
+        state: stopped
+      no_log: true
+
+    - name: Synapse Postgres
+      community.docker.docker_container:
+        name: synapse-db
+        image: postgres:17.12
+        state: started
+        restart_policy: unless-stopped
+        labels:
+          borg.backup.stop: "true"
+        # Gives Postgres up to 60sec to shut down cleanly (10sec default)
+        stop_timeout: 60
+        networks:
+          - name: matrix
+        env:
+          POSTGRES_USER: synapse
+          POSTGRES_PASSWORD: "{{ vault_synapse_postgres_password }}"
+          POSTGRES_DB: synapse
+          POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+          PGDATA: /var/lib/postgresql/data/pgdata
+        volumes:
+          - /srv/containers/synapse/postgres:/var/lib/postgresql/data
+
+    - name: Synapse config
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/synapse-homeserver.yaml.j2"
+        dest: /srv/containers/synapse/data/homeserver.yaml
+        owner: "991"
+        group: "991"
+        mode: "0600"
+      # [become:] Run task with elevation
+      become: true
+      tags: [needs_sudo]
+      no_log: true
+      # Save results into a [synapse_conf] variable
+      register: synapse_conf
+
+    - name: Synapse
+      community.docker.docker_container:
+        name: synapse
+        image: ghcr.io/element-hq/synapse:v1.166.0
+        state: started
+        restart_policy: unless-stopped
+        # Restarts when [synapse_conf] variable changes from [Synapse config]
+        restart: "{{ (synapse_conf | default({'changed': false})).changed }}"
+        labels:
+          borg.backup.stop: "true"
+        networks:
+          - name: matrix
+        published_ports:
+          - "8008:8008"
+        volumes:
+          - /srv/containers/synapse/data:/data
+      no_log: true
+
+
+    # Domain from lab-private (private_domain).
+    - name: Matrix Caddy config
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/matrix-caddy.Caddyfile.j2"
+        dest: /srv/containers/matrix-caddy/etc/Caddyfile
+        mode: "0644"
+      register: matrix_caddy_conf
+
+    - name: Matrix Caddy
+      community.docker.docker_container:
+        name: matrix-caddy
+        image: caddy:2.11.9
+        hostname: matrix-caddy
+        cpus: 1
+        memory: 256m
+        state: started
+        restart: "{{ matrix_caddy_conf.changed }}"
+        restart_policy: unless-stopped
+        networks:
+          - name: matrix
+        published_ports:
+          - "443:443"
+        volumes:
+          - /srv/containers/matrix-caddy/etc:/etc/caddy:ro
+          - /srv/containers/matrix-caddy/data:/data
+          - /srv/containers/matrix-caddy/config:/config
+
+    # Last on purpose: removes the images left behind by updates in this run.
+    # Not supported in check mode, so --check (and the drift check) skips it.
+    - name: Remove images no container uses
+      community.docker.docker_prune:
+        images: true
+        images_filters:
+          dangling: false  # all unused images, same as docker image prune -a
+      register: image_prune
+
+    - name: Space freed by the image prune
+      ansible.builtin.debug:
+        msg: "Removed {{ image_prune.images | length }} image(s), freed {{ image_prune.images_space_reclaimed | human_readable }}"
+      when: image_prune is not skipped

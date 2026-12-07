@@ -1,0 +1,76 @@
+- name: Renovate (daily dependency check)
+  hosts: nuc
+  become: true
+  vars:
+    renovate_image: "renovate/renovate:44.167.5"
+  tasks:
+    - name: Renovate config directory
+      ansible.builtin.file:
+        path: /etc/renovate
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Renovate environment file
+      ansible.builtin.copy:
+        dest: /etc/renovate/renovate.env
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          RENOVATE_PLATFORM=forgejo
+          RENOVATE_ENDPOINT=https://git.{{ private_domain }}/api/v1/
+          RENOVATE_TOKEN={{ vault_renovate_token }}
+          RENOVATE_GITHUB_COM_TOKEN={{ vault_github_token_renovate }}
+          RENOVATE_REPOSITORIES=richard/lab
+          RENOVATE_GIT_AUTHOR=Renovate Bot <renovate@noreply.localhost>
+          LOG_LEVEL=info
+      no_log: true
+
+    - name: Renovate service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/renovate.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Renovate dependency check
+          After=docker.service network-online.target
+          Requires=docker.service
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/bin/docker run --rm --name renovate --env-file /etc/renovate/renovate.env {{ renovate_image }}
+      register: renovate_service
+
+    - name: Renovate timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/renovate.timer
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Run Renovate every hour between 8am and 10pm
+
+          [Timer]
+          OnCalendar=*-*-* 08..22:00:00
+          RandomizedDelaySec=15m
+          Persistent=true
+
+          [Install]
+          WantedBy=timers.target
+      register: renovate_timer
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: renovate_service.changed or renovate_timer.changed
+
+    - name: Enable daily Renovate timer
+      ansible.builtin.systemd:
+        name: renovate.timer
+        enabled: true
+        state: started

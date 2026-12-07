@@ -1,0 +1,153 @@
+- name: Pi4 containers
+  hosts: pi4
+  tasks:
+    - name: portainer-agent
+      community.docker.docker_container:
+        name: portainer-agent
+        image: portainer/agent:3.1.0
+        hostname: portainer-agent
+        ports:
+          - "9001:9001"
+        volumes:
+          - /var/run/docker.sock:/var/run/docker.sock
+          - /var/lib/docker/volumes:/var/lib/docker/volumes
+        restart_policy: always
+        state: started
+
+    - name: pi4 network
+      community.docker.docker_network:
+        name: pi4
+        state: present
+
+    - name: ntfy
+      community.docker.docker_container:
+        name: ntfy
+        image: binwiederhier/ntfy:v2.38.3
+        hostname: ntfy
+        cpus: 0.25
+        memory: 256m
+        command: ["serve"]
+        init: true
+        user: "1000:1000"
+        env:
+          TZ: "{{ stack_env.tz }}"
+        volumes:
+          - /var/cache/ntfy:/var/cache/ntfy
+          - /srv/containers/ntfy:/etc/ntfy
+        ports:
+          - "80:80"
+        networks:
+          - name: pi4
+        restart_policy: unless-stopped
+        state: started
+
+    - name: miniflux-db
+      community.docker.docker_container:
+        name: miniflux-db
+        image: postgres:16.16-alpine
+        hostname: miniflux-db
+        labels:
+          # Tells Borg-backup.sh to stop container prior to backup
+          borg.backup.stop: "true"
+        cpus: 0.25
+        memory: 256m
+        env:
+          TZ: "{{ stack_env.tz }}"
+          POSTGRES_USER: "miniflux"
+          POSTGRES_PASSWORD: "{{ vault_miniflux_db_pass }}"
+          POSTGRES_DB: "miniflux"
+        volumes:
+          - /srv/containers/miniflux-db:/var/lib/postgresql/data
+        healthcheck:
+          test: ["CMD", "pg_isready", "-U", "miniflux"]
+          interval: 10s
+          timeout: 5s
+          retries: 5
+        networks:
+          - name: pi4
+        restart_policy: unless-stopped
+        state: started
+      no_log: true
+
+    - name: miniflux
+      community.docker.docker_container:
+        name: miniflux
+        image: miniflux/miniflux:2.3.6
+        hostname: miniflux
+        cpus: 0.25
+        memory: 256m
+        labels:
+          # Tells Borg-backup.sh to stop container prior to backup
+          borg.backup.stop: "true"
+        env:
+          TZ: "{{ stack_env.tz }}"
+          DATABASE_URL: "postgres://miniflux:{{ vault_miniflux_db_pass }}@miniflux-db/miniflux?sslmode=disable"
+          RUN_MIGRATIONS: "1"
+          # Allow outgoing integrations to private networks - for ntfy
+          INTEGRATION_ALLOW_PRIVATE_NETWORKS: "1"
+          CREATE_ADMIN: "1"  # Used on 1st run when DB is empty
+          ADMIN_USERNAME: "{{ vault_miniflux_admin_user }}"
+          ADMIN_PASSWORD: "{{ vault_miniflux_admin_pass }}"
+          BASE_URL: "https://rssreader.{{ private_domain }}"
+        ports:
+          - "1234:8080"
+        networks:
+          - name: pi4
+        restart_policy: unless-stopped
+        state: started
+      no_log: true
+
+    - name: browser-sockpuppet-chrome
+      community.docker.docker_container:
+        name: browser-sockpuppet-chrome
+        # intentionally unpinned: stateless helper
+        image: dgtlmoon/sockpuppetbrowser:latest
+        pull: always
+        hostname: browser-sockpuppet-chrome
+        capabilities:
+          - SYS_ADMIN
+        env:
+          TZ: "{{ stack_env.tz }}"
+          SCREEN_WIDTH: "1920"
+          SCREEN_HEIGHT: "1024"
+          SCREEN_DEPTH: "16"
+          MAX_CONCURRENT_CHROME_PROCESSES: "10"
+        networks:
+          - name: pi4
+        restart_policy: unless-stopped
+        state: started
+
+    - name: changedetection
+      community.docker.docker_container:
+        name: changedetection
+        image: lscr.io/linuxserver/changedetection.io:0.70.2-ls325
+        hostname: changedetection
+        env:
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+          BASE_URL: "http://{{ private_ips.pi4 }}:5000"
+          PLAYWRIGHT_DRIVER_URL: "ws://browser-sockpuppet-chrome:3000"
+          FETCH_WORKERS: "1"
+        volumes:
+          - /srv/containers/changedetection:/config
+        ports:
+          - "5000:5000"
+        networks:
+          - name: pi4
+        restart_policy: unless-stopped
+        state: started
+
+    # Last on purpose: removes the images left behind by updates in this run.
+    # Not supported in check mode, so --check (and the drift check) skips it.
+    - name: Remove images no container uses
+      community.docker.docker_prune:
+        images: true
+        images_filters:
+          dangling: false  # all unused images, same as docker image prune -a
+      register: image_prune
+
+    - name: Space freed by the image prune
+      ansible.builtin.debug:
+        msg: "Removed {{ image_prune.images | length }} image(s), freed {{ image_prune.images_space_reclaimed | human_readable }}"
+      when: image_prune is not skipped

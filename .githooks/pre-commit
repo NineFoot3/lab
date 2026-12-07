@@ -1,0 +1,129 @@
+#!/bin/sh
+# Runs before every commit. Two checks; either one failing blocks the commit.
+# Enabled per clone with: git config core.hooksPath .githooks
+# Emergency bypass (skips BOTH checks): git commit --no-verify
+#
+# 1. gitleaks: secrets (keys, tokens, passwords) in the staged changes.
+#    If gitleaks is missing, the commit is blocked rather than let through unscanned.
+#
+# 2. private strings: identifying details (names, domain, account IDs) listed in
+#    ~/.config/git/private-strings (from the `private` repo; shared with dotfiles).
+#    Checks the full staged version of every added/changed file, plus file paths.
+#    Scanning whole files (not just added lines) means touching a file that still
+#    contains an old private string also blocks, so leftovers get noticed.
+#    Reports file:line only, never the matched text, so the output is safe to paste.
+#    If the list is missing (any machine but desk), this check warns and is skipped.
+
+# --- 1. gitleaks -------------------------------------------------------------
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks not installed, refusing to commit unscanned." >&2
+  echo "  desk: labup desk (installs it)" >&2
+  echo "  Bypass (not recommended): git commit --no-verify" >&2
+  exit 1
+fi
+
+# --platform none: otherwise gitleaks may print origin's host (the private domain).
+gitleaks git --pre-commit --staged --redact --no-banner --platform none . || exit 1
+
+# --- 2. private strings ------------------------------------------------------
+
+# Byte-wise text handling: without this, macOS tools error out on non-UTF-8
+# bytes (binary files) and the check could silently see nothing.
+export LC_ALL=C
+
+list="${XDG_CONFIG_HOME:-$HOME/.config}/git/private-strings"
+# Never print $HOME expanded: on the macbook the username contains the surname.
+case "$list" in
+  "$HOME"/*) shown="~${list#"$HOME"}" ;;
+  *)         shown="$list" ;;
+esac
+
+if [ ! -r "$list" ]; then
+  echo "pre-commit: WARNING: $shown not found, private-strings check skipped." >&2
+  exit 0
+fi
+
+patterns=$(mktemp) || exit 1
+matches=$(mktemp) || { rm -f "$patterns"; exit 1; }
+trap 'rm -f "$patterns" "$matches"' EXIT
+
+# Drop comments and blank lines. Both are essential: an empty pattern matches
+# every line, and a "#..." pattern would match every comment in every file.
+# grep -v exits 1 when nothing is left (list is all comments): handled below.
+grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$list" > "$patterns"
+if [ $? -gt 1 ]; then
+  echo "pre-commit: BLOCKED: could not read $shown." >&2
+  exit 1
+fi
+if [ ! -s "$patterns" ]; then
+  echo "pre-commit: WARNING: $shown has no entries, private-strings check skipped." >&2
+  exit 0
+fi
+
+# Print stdin with every listed string replaced by ***, so a file *name* that
+# contains a private string can be reported without showing it.
+mask() {
+  awk 'NR == FNR { if (length($0)) p[++n] = tolower($0); next }
+       { s = $0
+         for (i = 1; i <= n; i++) {
+           out = ""; rest = s
+           while ((k = index(tolower(rest), p[i])) > 0) {
+             out = out substr(rest, 1, k - 1) "***"
+             rest = substr(rest, k + length(p[i]))
+           }
+           s = out rest
+         }
+         print "  " s }' "$patterns" -
+}
+
+# Added, copied, modified or renamed files (deleted ones can't leak anything new).
+files=$(git diff --cached --name-only --diff-filter=ACMR) || {
+  echo "pre-commit: BLOCKED: could not list staged files." >&2
+  exit 1
+}
+[ -z "$files" ] && exit 0
+
+# Split $files on newlines only (paths may contain spaces), no glob expansion.
+IFS='
+'
+set -f
+
+# Every check below decides on exit status (0 = match, 1 = none, >1 = error),
+# never on whether output looks empty. A match or an error blocks: if a check
+# can't run, the commit doesn't go through unchecked.
+found=0
+
+# Paths themselves (e.g. a file or folder named after something private).
+printf '%s\n' "$files" | grep -i -F -f "$patterns" > "$matches"
+case $? in
+  0) echo "pre-commit: BLOCKED: private string in a file path (masked):" >&2
+     mask < "$matches" >&2
+     found=1 ;;
+  1) ;;
+  *) echo "pre-commit: BLOCKED: path check failed to run." >&2
+     found=1 ;;
+esac
+
+# Staged contents. -a: also look inside binary files.
+# -z: NUL after the path and the line number, so a path that contains ":"
+# (an IPv6 prefix, say) isn't cut short before mask() can hide it.
+GIT_LITERAL_PATHSPECS=1 git grep --cached -z -n -a -i -F -f "$patterns" -- $files > "$matches"
+case $? in
+  0) echo "pre-commit: BLOCKED: private string in staged content (file:line, masked):" >&2
+     # Keep only "path:line" so the matched text itself is never printed.
+     # tr: cut can't split on NUL. \001 (not in paths in practice) stands in.
+     tr '\000' '\001' < "$matches" | cut -d "$(printf '\001')" -f1,2 | tr '\001' ':' | mask >&2
+     found=1 ;;
+  1) ;;
+  *) echo "pre-commit: BLOCKED: content check failed to run." >&2
+     found=1 ;;
+esac
+
+if [ "$found" -ne 0 ]; then
+  echo "  List: $shown" >&2
+  echo "  Move the value to lab-private (a private_* var), then re-stage." >&2
+  exit 1
+fi
+
+exit 0

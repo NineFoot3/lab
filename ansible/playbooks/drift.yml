@@ -1,0 +1,116 @@
+# Nightly drift check on desk: lab-drift, its Pushover config, a service and a timer.
+#
+#   labup drift --check --diff -K
+#   labup drift --diff -K
+# The play refuses to run from 04:00 to 05:59.
+#
+# lab-drift runs ansible-playbook --check --diff against the merged code (origin/main)
+# every night at 21:30 and sends a Pushover alert (app "drift") on drift or failure.
+# It runs as the user below, not root: desk already holds the SSH key and the vault password.
+# Tasks that need sudo are skipped with --skip-tags needs_sudo, so tag them needs_sudo.
+#
+# Not managed here, on purpose: the vault password file and the SSH key.
+
+- name: Nightly drift check (desk)
+  hosts: workstations
+  become: true
+  vars:
+    drift_user: richard
+    drift_repo: "/home/{{ drift_user }}/git/lab"
+    drift_calendar: "*-*-* 21:30:00"
+
+  tasks:
+    # ---------- Safety gate ----------
+    - name: Refuse to deploy during the backup window (04:00 to 05:59)
+      ansible.builtin.assert:
+        that: ansible_facts['date_time']['hour'] | int not in [4, 5]
+        fail_msg: "It is {{ ansible_facts['date_time']['hour'] }}h on {{ inventory_hostname }}. Do not deploy between 04:00 and 06:00."
+      when: not ansible_check_mode
+
+    # ---------- Pushover ----------
+    - name: Pushover sender
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/pushover/pushover"
+        dest: /usr/local/bin/pushover
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Readable by the drift user, unlike /etc/pushover.conf (root only, Borg's token).
+    # The drift token is its own Pushover app, so a leak here cannot send as Borg.
+    - name: Pushover credentials for the drift check
+      ansible.builtin.copy:
+        dest: /etc/lab-drift.conf
+        owner: root
+        group: "{{ drift_user }}"
+        mode: "0640"
+        content: |
+          PUSHOVER_USER={{ vault_pushover_user }}
+          PUSHOVER_TOKEN_DRIFT={{ vault_pushover_token_drift }}
+      no_log: true
+
+    # ---------- Script ----------
+    - name: Drift check script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/drift/lab-drift"
+        dest: /usr/local/bin/lab-drift
+        owner: root
+        group: root
+        mode: "0755"
+
+    # ---------- systemd ----------
+    - name: Drift check service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/lab-drift.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Nightly Ansible drift check (--check --diff of origin/main)
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=oneshot
+          User={{ drift_user }}
+          Environment=PUSHOVER_CONF=/etc/lab-drift.conf
+          Environment=LAB_DRIFT_REPO={{ drift_repo }}
+          ExecStart=/usr/local/bin/lab-drift
+          StateDirectory=lab-drift
+          StateDirectoryMode=0700
+          TimeoutStartSec=1h
+          Nice=10
+          PrivateTmp=true
+          NoNewPrivileges=true
+      register: drift_service
+
+    - name: Drift check timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/lab-drift.timer
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Nightly Ansible drift check Timer
+
+          [Timer]
+          OnCalendar={{ drift_calendar }}
+          Persistent=true
+
+          [Install]
+          WantedBy=timers.target
+      register: drift_timer
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: drift_service.changed or drift_timer.changed
+
+    - name: Enable the drift timer
+      ansible.builtin.systemd:
+        name: lab-drift.timer
+        enabled: true
+        state: started
+      when: not (ansible_check_mode and drift_timer.changed)

@@ -1,0 +1,535 @@
+- name: Nuc containers
+  hosts: nuc
+  vars:
+    caddy_version: "2.11.9"
+    caddy_porkbun_version: "0.3.1"
+    caddy_tag: "{{ caddy_version }}-porkbun{{ caddy_porkbun_version }}"
+  tasks:
+    - name: webdav
+      community.docker.docker_container:
+        name: webdav
+        image: ghcr.io/hacdias/webdav:v5.18.0
+        hostname: webdav
+        user: "1000:1000"
+        ports:
+          - "6065:6065"
+        command: ["-c", "/config.yml"]
+        volumes:
+          - /srv/containers/webdav/config.yml:/config.yml:ro
+          - /srv/containers/webdav/data:/data
+        restart_policy: unless-stopped
+        state: started
+
+    - name: observe_default network
+      community.docker.docker_network:
+        name: observe_default
+        state: present
+
+    # The config directory belongs to richard (like caddy's), so the config copy
+    # below runs without sudo and stays in the nightly drift check. data/ stays
+    # owned by the container user (65534).
+    - name: prometheus config directory
+      ansible.builtin.file:
+        path: /srv/containers/prometheus
+        state: directory
+        owner: "{{ stack_env.uid }}"
+        group: "{{ stack_env.gid }}"
+        mode: "0775"
+      become: true
+      tags: [needs_sudo]
+
+    - name: prometheus
+      community.docker.docker_container:
+        name: prometheus
+        image: prom/prometheus:v3.16.0
+        hostname: prometheus
+        cpus: 1
+        memory: 2g
+        user: "65534:65534"
+        command:
+          - "--config.file=/etc/prometheus/prometheus.yml"
+          - "--storage.tsdb.path=/prometheus"
+          - "--storage.tsdb.retention.time=90d"
+          - "--web.enable-lifecycle"
+        volumes:
+          - /srv/containers/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+          - /srv/containers/prometheus/data:/prometheus
+        ports:
+          - "9091:9090"
+        networks:
+          - name: observe_default
+        restart_policy: unless-stopped
+        state: started
+      register: prometheus_container
+
+    # Checked with promtool from the image the container runs (so a Renovate
+    # bump also bumps the checker). -u 0: the temp file being checked is
+    # mode 0600 and owned by richard.
+    # The default only matters in --check, where validate doesn't run.
+    # Domain from lab-private (private_domain).
+    - name: prometheus config
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/prometheus.yml.j2"
+        dest: /srv/containers/prometheus/prometheus.yml
+        mode: "0644"
+        validate: "docker run --rm -u 0 --entrypoint promtool -v %s:/tmp/prometheus.yml:ro {{ prometheus_container.container.Config.Image | default('prom/prometheus') }} check config /tmp/prometheus.yml"
+      register: prometheus_config
+
+    # A restart, not a reload (/-/reload): the config is bind-mounted as a single
+    # file, and copy replaces the file (new inode), so the running container
+    # keeps seeing the old one until it's restarted.
+    - name: prometheus restart (picks up the new config)
+      ansible.builtin.command: docker restart prometheus
+      changed_when: true
+      when: prometheus_config.changed  # noqa: no-handler
+
+    - name: grafana
+      community.docker.docker_container:
+        name: grafana
+        image: grafana/grafana:13.3.2
+        hostname: grafana
+        cpus: 1
+        memory: 2g
+        user: "472:472"
+        env:
+          GF_ANALYTICS_REPORTING_ENABLED: "false"
+          GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+        volumes:
+          - /srv/containers/grafana/data:/var/lib/grafana
+          - /srv/containers/grafana/provisioning:/etc/grafana/provisioning
+          - /srv/containers/grafana/dashboards:/var/lib/grafana/dashboards
+        ports:
+          - "3000:3000"
+        networks:
+          - name: observe_default
+        restart_policy: unless-stopped
+        state: started
+
+    - name: smartctl-exporter
+      community.docker.docker_container:
+        name: smartctl-exporter
+        image: prometheuscommunity/smartctl-exporter@sha256:a76e08dbf5db4781fefd1ed81c65ad46ae8d2849dae6b6d3acebcde2fc4e59d6
+        hostname: smartctl-exporter
+        cpus: 1
+        memory: 512m
+        capabilities:
+          - SYS_RAWIO  # to see manually-listed drives
+          - SYS_ADMIN  # to see I/O details
+        devices:
+          - /dev/sda:/dev/sda
+        user: root
+        read_only: true
+        tmpfs:
+          - /tmp
+        ports:
+          - "9633:9633"
+        networks:
+          - name: observe_default
+        restart_policy: unless-stopped
+        state: started
+
+    - name: loki
+      community.docker.docker_container:
+        name: loki
+        image: grafana/loki:3.7.11
+        hostname: loki
+        cpus: 1
+        memory: 512m
+        user: "10001:10001"
+        volumes:
+          - /srv/containers/loki/loki-config.yaml:/etc/loki/local-config.yaml:ro
+          - /srv/containers/loki/data:/loki
+        ports:
+          - "3100:3100"
+        networks:
+          - name: observe_default
+        restart_policy: unless-stopped
+        state: started
+
+    - name: alloy
+      community.docker.docker_container:
+        name: alloy
+        image: grafana/alloy:v1.22.0
+        hostname: alloy
+        cpus: 0.5
+        memory: 256m
+        user: root
+        command:
+          - run
+          - /etc/alloy/config.alloy
+          - --server.http.listen-addr=0.0.0.0:12345
+        volumes:
+          - /srv/containers/alloy/config.alloy:/etc/alloy/config.alloy:ro
+          - /var/log/journal:/var/log/journal:ro
+          - /run/log/journal:/run/log/journal:ro
+          - /etc/machine-id:/etc/machine-id:ro
+        networks:
+          - name: observe_default
+        restart_policy: unless-stopped
+        state: started
+
+    - name: dc1_default network
+      community.docker.docker_network:
+        name: dc1_default
+        state: present
+
+    # caddy and homarr only (homarr reads Caddy's admin API on caddy:2019)
+    - name: caddy_default network
+      community.docker.docker_network:
+        name: caddy_default
+        state: present
+
+    - name: homarr
+      community.docker.docker_container:
+        name: homarr
+        image: ghcr.io/homarr-labs/homarr@sha256:d2be161def9e13933e5a0aa85c7bf61e414ac4595645a97d6e29e9efda6b3356
+        hostname: homarr
+        memory: 2g
+        ports:
+          - "7575:7575"
+        env:
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+          SECRET_ENCRYPTION_KEY: "{{ vault_homarr_key }}"
+        volumes:
+          - /srv/containers/homarr:/appdata
+          - /var/run/docker.sock:/var/run/docker.sock
+        networks:
+          - name: dc1_default
+          - name: caddy_default
+        restart_policy: unless-stopped
+        state: started
+      no_log: true
+
+    - name: searxng
+      community.docker.docker_container:
+        name: searxng
+        image: searxng/searxng:2026.9.1-18af21159
+        hostname: searxng
+        memory: 1g
+        ports:
+          - "8088:8080"
+        env:
+          SEARXNG_BASE_URL: "{{ vault_sxng_base }}"            # internal URL for SearXNG
+          BIND_ADDRESS: "{{ vault_sxng_bind }}"                # bind address
+          SEARXNG_LIMITER: "{{ vault_sxng_limiter }}"          # rate limit/bot blocking true/false
+          SEARXNG_SECRET: "{{ vault_sxng_secret }}"            # secret key
+          SEARXNG_METHOD: "{{ vault_sxng_method }}"            # query method
+          SEARXNG_PUBLIC_INSTANCE: "{{ vault_sxng_pubinst }}"  # public instance true/false
+        volumes:
+          - /srv/containers/searxng:/etc/searxng
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: started
+      no_log: true
+
+    - name: mealie
+      community.docker.docker_container:
+        name: mealie
+        image: ghcr.io/mealie-recipes/mealie:v3.32.0
+        hostname: mealie
+        labels:
+          # Tells Borg-backup.sh to stop container prior to backup
+          borg.backup.stop: "true"
+        memory: 500m  # limit python pre-allocation
+        ports:
+          - "9925:9000"
+        env:
+          ALLOW_SIGNUP: "true"
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+          BASE_URL: "{{ vault_mealie_url }}"
+        volumes:
+          - /srv/containers/mealie:/app/data/
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: started
+      no_log: true
+
+    - name: kiwix-server
+      community.docker.docker_container:
+        name: kiwix-server
+        image: ghcr.io/kiwix/kiwix-serve@sha256:e478554a9920412eeb5ce1d73f24e4b28445ebed233187cdd03c623c32be46a5
+        hostname: kiwix-server
+        ports:
+          - "8080:8080"
+        env:
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+        command: ["*.zim"]  # loads all .zim files
+        volumes:
+          - /mnt/storage/kiwix/zim:/data
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: started
+
+    - name: vaultwarden
+      community.docker.docker_container:
+        name: vaultwarden
+        image: vaultwarden/server:1.37.5
+        hostname: vaultwarden
+        labels:
+          # Tells Borg-backup.sh to stop container prior to backup
+          borg.backup.stop: "true"
+        ports:
+          - "8888:80"
+        env:
+          DOMAIN: "https://warden.{{ private_domain }}"  # https required
+          SIGNUPS_ALLOWED: "false"                # disable once account is made
+          LOGIN_RATELIMIT_SECONDS: "20"
+          ADMIN_RATELIMIT_SECONDS: "60"
+          ADMIN_TOKEN: "{{ vault_vaultwarden_admin_token }}"  # admin panel
+        volumes:
+          - /srv/containers/warden/vw-data:/data
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: started
+      no_log: true
+
+    - name: actualbudget
+      community.docker.docker_container:
+        name: actualbudget
+        image: actualbudget/actual-server:26.12.0
+        hostname: actualbudget
+        labels:
+          # Tells Borg-backup.sh to stop container prior to backup
+          borg.backup.stop: "true"
+        user: "1000:1000"
+        ports:
+          - "5006:5006"
+        env:
+          TZ: "{{ stack_env.tz }}"
+        volumes:
+          - /srv/containers/actualbudget:/data
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: started
+
+    - name: vikunja
+      community.docker.docker_container:
+        name: vikunja
+        image: vikunja/vikunja:2.8.0
+        hostname: vikunja
+        labels:
+          # Tells Borg-backup.sh to stop container prior to backup
+          borg.backup.stop: "true"
+        user: "1000:1000"
+        ports:
+          - "3456:3456"
+        env:
+          VIKUNJA_SERVICE_PUBLICURL: "https://todo.{{ private_domain }}/"
+          VIKUNJA_SERVICE_JWTSECRET: "{{ vault_vikunja_secret }}"
+          VIKUNJA_SERVICE_ENABLEREGISTRATION: "false"           # true/false to allow acct registration
+          VIKUNJA_SERVICE_TIMEZONE: "{{ stack_env.tz }}"
+          VIKUNJA_DATABASE_TYPE: "sqlite"
+          VIKUNJA_DATABASE_PATH: "/db/vikunja.db"
+          VIKUNJA_OUTGOINGREQUESTS_ALLOWNONROUTABLEIPS: "true"  # required for HA notifications
+        volumes:
+          - /srv/containers/vikunja/files:/app/vikunja/files
+          - /srv/containers/vikunja/db:/db
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: started
+      no_log: true
+
+    - name: beaverhabits
+      community.docker.docker_container:
+        name: beaverhabits
+        image: daya0576/beaverhabits:0.10.1
+        hostname: beaverhabits
+        user: "1000:1000"
+        ports:
+          - "3457:8080"
+        env:
+          HABITS_STORAGE: "USER_DISK"  # json files instead of a db
+          ENABLE_IOS_STANDALONE: "true"
+        volumes:
+          - /srv/containers/beaverhabits:/app/.user
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: stopped
+
+    - name: portainer
+      community.docker.docker_container:
+        name: portainer
+        image: portainer/portainer-ce:2.45.4
+        hostname: portainer
+        cpus: 0.25
+        memory: 256m
+        ports:
+          - "8000:8000"
+          - "9000:9000"
+        env:
+          TZ: "{{ stack_env.tz }}"
+          PUID: "{{ stack_env.uid }}"
+          PGID: "{{ stack_env.gid }}"
+        volumes:
+          - /srv/containers/portainer:/data
+          - /var/run/docker.sock:/var/run/docker.sock
+        networks:
+          - name: dc1_default
+        restart_policy: always
+        state: started
+
+    - name: forgejo
+      community.docker.docker_container:
+        name: forgejo
+        image: codeberg.org/forgejo/forgejo:16.0.7
+        hostname: forgejo
+        labels:
+          # Tells Borg-backup.sh to stop container prior to backup
+          borg.backup.stop: "true"
+        ports:
+          - "3333:3000"  # web UI
+          - "2222:22"    # git over SSH
+        env:
+          USER_UID: "1000"
+          USER_GID: "1000"
+        volumes:
+          - /srv/containers/forgejo:/data
+          - /etc/localtime:/etc/localtime:ro
+        networks:
+          - name: dc1_default
+        restart_policy: unless-stopped
+        state: started
+
+    # The caddy image is built on desk (much faster CPU) and loaded into nuc,
+    # only when nuc doesn't have this caddy_tag yet.
+    - name: caddy image on nuc
+      community.docker.docker_image_info:
+        name: "caddy-custom:{{ caddy_tag }}"
+      register: caddy_image_info
+
+    - name: caddy image would be built on desk and loaded into nuc
+      ansible.builtin.debug:
+        msg: "caddy-custom:{{ caddy_tag }} is missing on nuc"
+      changed_when: true
+      when: ansible_check_mode and caddy_image_info.images | length == 0
+
+    - name: caddy image (build on desk, load into nuc)
+      when: not ansible_check_mode and caddy_image_info.images | length == 0
+      block:
+        - name: caddy image build on desk
+          community.docker.docker_image_build:
+            name: caddy-custom
+            tag: "{{ caddy_tag }}"
+            path: "{{ playbook_dir }}/../files/caddy"
+            args:
+              CADDY_RELEASE: "{{ caddy_version }}"
+              PORKBUN_RELEASE: "{{ caddy_porkbun_version }}"
+          delegate_to: localhost
+
+        - name: caddy image temp directory on desk
+          ansible.builtin.tempfile:
+            state: directory
+            suffix: caddy
+          delegate_to: localhost
+          register: caddy_desk_tmp
+
+        - name: caddy image export on desk
+          community.docker.docker_image_export:
+            names: "caddy-custom:{{ caddy_tag }}"
+            path: "{{ caddy_desk_tmp.path }}/caddy-custom.tar"
+            timeout: 300
+          delegate_to: localhost
+
+        - name: caddy image temp directory on nuc
+          ansible.builtin.tempfile:
+            state: directory
+            suffix: caddy
+          register: caddy_nuc_tmp
+
+        - name: caddy image copy to nuc
+          ansible.builtin.copy:
+            src: "{{ caddy_desk_tmp.path }}/caddy-custom.tar"
+            dest: "{{ caddy_nuc_tmp.path }}/caddy-custom.tar"
+            mode: "0600"
+
+        - name: caddy image load on nuc
+          community.docker.docker_image_load:
+            path: "{{ caddy_nuc_tmp.path }}/caddy-custom.tar"
+            timeout: 300
+          register: caddy_image_loaded
+
+      always:
+        - name: caddy image temp directory on desk (remove)
+          ansible.builtin.file:
+            path: "{{ caddy_desk_tmp.path }}"
+            state: absent
+          delegate_to: localhost
+          when: caddy_desk_tmp.path is defined
+
+        - name: caddy image temp directory on nuc (remove)
+          ansible.builtin.file:
+            path: "{{ caddy_nuc_tmp.path }}"
+            state: absent
+          when: caddy_nuc_tmp.path is defined
+
+    # Domain and addresses come from lab-private (private_domain, private_ips).
+    - name: caddy Caddyfile
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/Caddyfile.j2"
+        dest: /srv/containers/caddy/Caddyfile
+        mode: "0644"
+        validate: "docker run --rm -e PORKBUN_API_KEY=x -e PORKBUN_API_SECRET_KEY=x -v %s:/etc/caddy/Caddyfile:ro caddy-custom:{{ caddy_tag }} caddy validate --config /etc/caddy/Caddyfile"
+      register: caddyfile
+
+    # The validate above only runs when the Caddyfile changes. A version-only bump
+    # still has to prove the deployed Caddyfile works before the container is swapped.
+    - name: caddy Caddyfile validate against the new image
+      ansible.builtin.command: >-
+        docker run --rm -e PORKBUN_API_KEY=x -e PORKBUN_API_SECRET_KEY=x
+        -v /srv/containers/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+        caddy-custom:{{ caddy_tag }} caddy validate --config /etc/caddy/Caddyfile
+      changed_when: false
+      when: caddy_image_loaded is changed  # noqa: no-handler
+
+    - name: caddy
+      community.docker.docker_container:
+        name: caddy
+        image: "caddy-custom:{{ caddy_tag }}"
+        hostname: caddy
+        ports:
+          - "80:80"
+          - "443:443"
+        env:
+          PORKBUN_API_KEY: "{{ vault_porkbun_api_key }}"
+          PORKBUN_API_SECRET_KEY: "{{ vault_porkbun_api_secret }}"
+        volumes:
+          - /srv/containers/caddy/Caddyfile:/etc/caddy/Caddyfile
+          - /srv/containers/caddy/data:/data
+          - /srv/containers/caddy/config:/config
+        networks:
+          - name: caddy_default
+        restart_policy: unless-stopped
+        state: started
+      no_log: true
+
+    - name: caddy restart (picks up the new Caddyfile)
+      ansible.builtin.command: docker restart caddy
+      changed_when: true
+      when: caddyfile.changed  # noqa: no-handler
+
+    # Last on purpose: removes the images left behind by updates in this run.
+    # Not supported in check mode, so --check (and the drift check) skips it.
+    - name: Remove images no container uses
+      community.docker.docker_prune:
+        images: true
+        images_filters:
+          dangling: false  # all unused images, same as docker image prune -a
+      register: image_prune
+
+    - name: Space freed by the image prune
+      ansible.builtin.debug:
+        msg: "Removed {{ image_prune.images | length }} image(s), freed {{ image_prune.images_space_reclaimed | human_readable }}"
+      when: image_prune is not skipped

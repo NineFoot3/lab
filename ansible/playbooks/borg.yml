@@ -1,0 +1,193 @@
+# Borg: local scripts, wrappers, units and Pushover alerts.
+#
+# Adopt one host at a time:
+#   labup borg --limit pi4 --check --diff -K
+# The play refuses to run while Borg is running, and during 04:00 to 05:59.
+#
+# Not managed here, on purpose: /root/.borg-passphrase and /root/.config/borg/keys/*
+# (the play only checks that they exist).
+# desk runs this play over a local connection (see inventory.yml).
+
+- name: Borg (scripts, wrappers, timers, Pushover alerts)
+  hosts: borg_hosts
+  # [become:] run task elevated
+  become: true
+  vars:
+    # Staggered so the hosts never hit the NAS at the same time
+    borg_schedule:
+      pi4:     { backup: "*-*-* 04:00:00", check: "Thu *-*-* 07:00:00" }
+      techtop: { backup: "*-*-* 04:20:00", check: "Thu *-*-* 07:30:00" }
+      nuc:     { backup: "*-*-* 04:40:00", check: "Thu *-*-* 08:00:00" }
+      deck:    { backup: "*-*-* 05:20:00", check: "Thu *-*-* 09:00:00" }
+      desk:    { backup: "*-*-* 05:00:00", check: "Thu *-*-* 08:30:00" }
+    # Portable hosts: run Borg only when hardlined and on AC power
+    borg_home_only_hosts: [deck]
+    borg_ac_online: /sys/class/power_supply/ACAD/online
+
+  tasks:
+    # ---------- Safety gates ----------
+    - name: Refuse to deploy during the backup window (04:00 to 05:59)
+      ansible.builtin.assert:
+        that: ansible_facts['date_time']['hour'] | int not in [4, 5]
+        fail_msg: "It is {{ ansible_facts['date_time']['hour'] }}h on {{ inventory_hostname }}. Do not deploy Borg changes between 04:00 and 06:00."
+      when: not ansible_check_mode
+
+    - name: Check whether a Borg run is in progress  # noqa: command-instead-of-module
+      ansible.builtin.command: systemctl is-active --quiet borg-backup.service borg-check.service
+      register: borg_active
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Refuse to deploy while Borg is running
+      ansible.builtin.assert:
+        that: borg_active.rc != 0
+        fail_msg: "Borg is running on {{ inventory_hostname }}. Try again when it has finished."
+
+    - name: Look for the Borg passphrase and key (never managed here)
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /root/.borg-passphrase
+        - "/root/.config/borg/keys/{{ inventory_hostname }}-borg.key"
+      register: borg_secrets
+
+    - name: Refuse to continue without them
+      ansible.builtin.assert:
+        that: item.stat.exists
+        fail_msg: "{{ item.item }} is missing on {{ inventory_hostname }}"
+      loop: "{{ borg_secrets.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Look for the Pushover sender and credentials (deployed by pushover.yml)
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /usr/local/bin/pushover
+        - /etc/pushover.conf
+      register: pushover_files
+
+    - name: Refuse to continue without Pushover (run pushover.yml first)
+      ansible.builtin.assert:
+        that: item.stat.exists
+        fail_msg: "{{ item.item }} is missing on {{ inventory_hostname }}. Run: labup pushover --limit {{ inventory_hostname }} -K"
+      loop: "{{ pushover_files.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # ---------- Borg scripts (local copies of what used to run from the NAS) ----------
+    - name: Borg script directory
+      ansible.builtin.file:
+        path: /usr/local/lib/borg
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      # An empty directory. Created even in --check so the copies below can be checked on a first run.
+      check_mode: false
+
+    - name: Borg scripts
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/borg/{{ item }}"
+        dest: "/usr/local/lib/borg/{{ item }}"
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - borg-backup.sh
+        - borg-check.sh
+
+    # ---------- Wrappers (the units call these) ----------
+    - name: Borg wrappers
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/borg-wrapper.sh.j2"
+        dest: "/usr/local/bin/{{ item.script }}"
+        owner: root
+        group: root
+        mode: "0744"
+      loop:
+        - { script: borg-backup.sh, tag: borg-backup, title: "Borg", verb: backup }
+        - { script: borg-check.sh, tag: borg-check, title: "Borg Check", verb: check }
+
+    # ---------- systemd units ----------
+    - name: Borg services
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.unit }}.service"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description={{ item.description }}
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/bin/{{ item.unit }}.sh
+      loop:
+        - { unit: borg-backup, description: "Borg Backup" }
+        - { unit: borg-check, description: "Borg Integrity Check" }
+      register: borg_services
+
+    - name: Borg service drop-in directories
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}.service.d"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      # An empty directory. Created even in --check so the drop-ins below can be checked on a first run.
+      check_mode: false
+      loop:
+        - borg-backup
+        - borg-check
+
+    - name: Borg service drop-ins
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item }}.service.d/override.conf"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          Nice=10
+      loop:
+        - borg-backup
+        - borg-check
+      register: borg_dropins
+
+    - name: Borg timers
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.unit }}.timer"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description={{ item.description }} Timer
+
+          [Timer]
+          OnCalendar={{ item.calendar }}
+
+          [Install]
+          WantedBy=timers.target
+      loop:
+        - { unit: borg-backup, description: "Borg Backup", calendar: "{{ borg_schedule[inventory_hostname].backup }}" }
+        - { unit: borg-check, description: "Borg Integrity Check", calendar: "{{ borg_schedule[inventory_hostname].check }}" }
+      register: borg_timers
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: borg_services.changed or borg_dropins.changed or borg_timers.changed
+
+    - name: Enable Borg timers
+      ansible.builtin.systemd:
+        name: "{{ item }}.timer"
+        enabled: true
+        state: started
+      loop:
+        - borg-backup
+        - borg-check

@@ -1,0 +1,78 @@
+# Shared login motd: one-line host summary (files/motd/motd.sh) on SSH login.
+#
+# The script used to be read from the NAS (/mnt/backups_all/universal/motd). It's
+# deployed locally now, so nothing on the NAS runs on these hosts.
+#
+#   labup motd --check --diff
+#   labup motd
+#
+# Every file this playbook deploys starts with the MANAGED BY ANSIBLE banner.
+
+# Debian: pam_motd runs /etc/update-motd.d/* as root at each SSH login. The script
+# replaces the old NAS wrapper under the same name. Other update-motd.d files on the
+# hosts are left alone.
+- name: Shared motd (Debian hosts)
+  hosts: nuc:pi4:techtop
+  become: true
+  tasks:
+    - name: motd script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/motd/motd.sh"
+        dest: /etc/update-motd.d/99-shared-motd
+        owner: root
+        group: root
+        mode: "0755"
+
+# Fedora and RHEL: no update-motd.d (pam_motd only shows static files), so a
+# profile.d hook runs the script (as the user) on SSH logins. See
+# files/motd/shared-motd.sh for when it shows.
+- name: Shared motd (desk, junkyard)
+  hosts: desk:junkyard
+  become: true
+  tasks:
+    - name: motd script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/motd/motd.sh"
+        dest: /usr/local/libexec/shared-motd
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: profile.d hook
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/motd/shared-motd.sh"
+        dest: /etc/profile.d/shared-motd.sh
+        owner: root
+        group: root
+        mode: "0644"
+
+# CachyOS with fish as the login shell: fish doesn't read /etc/profile.d, so the
+# hook is a fish conf.d file instead. See files/motd/shared-motd.fish.
+- name: Shared motd (deck)
+  hosts: deck
+  become: true
+  tasks:
+    # Not there by default on Arch-based systems.
+    - name: /usr/local/libexec
+      ansible.builtin.file:
+        path: /usr/local/libexec
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: motd script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/motd/motd.sh"
+        dest: /usr/local/libexec/shared-motd
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: fish conf.d hook
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/motd/shared-motd.fish"
+        dest: /etc/fish/conf.d/shared-motd.fish
+        owner: root
+        group: root
+        mode: "0644"

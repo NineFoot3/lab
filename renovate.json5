@@ -1,0 +1,130 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  // Scan the Ansible playbooks, the collection pins in requirements.yml, plus the Kiwix updater pin (customManagers below)
+  "enabledManagers": ["ansible", "ansible-galaxy", "custom.regex"],
+  "ansible": {
+    "managerFilePatterns": ["/^ansible/playbooks/.+\\.ya?ml$/"]
+  },
+  // Kiwix updater: bump the pinned tag and commit hash in kiwix.yml together
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^ansible/playbooks/kiwix\\.yml$/"],
+      "matchStrings": [
+        "kiwix_updater_tag: (?<currentValue>\\S+)\\n\\s+kiwix_updater_version: (?<currentDigest>[a-f0-9]{40})"
+      ],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "jojo2357/kiwix-zim-updater"
+    },
+    // nuc Caddy build: Caddy release (Docker Hub tag, also used for the -builder image) in nuc.yml
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^ansible/playbooks/nuc\\.yml$/"],
+      "matchStrings": ["caddy_version: \"(?<currentValue>[^\"]+)\""],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "caddy"
+    },
+    // nuc Caddy build: Porkbun DNS module in nuc.yml (GitHub tags are vX.Y.Z, the var has no v)
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^ansible/playbooks/nuc\\.yml$/"],
+      "matchStrings": ["caddy_porkbun_version: \"(?<currentValue>[^\"]+)\""],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "caddy-dns/porkbun",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    // techtop qbittorrent port-sync mod: DOCKER_MODS digest pin (no version tags, so digest updates of :main)
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^ansible/playbooks/techtop\\.yml$/"],
+      "matchStrings": [
+        "DOCKER_MODS: \"(?<depName>ghcr\\.io/[^:\"]+):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  // No "chore(deps):" prefix. Must be top level: Renovate decides this per repo, and on the
+  // default "auto" it turns the prefix on because some of my commits look conventional ("docs: ...").
+  "semanticCommits": "disabled",
+  // Every update waits for approval on the Dependency Dashboard, unless a rule below says otherwise
+  "dependencyDashboardApproval": true,
+  "packageRules": [
+    // Short titles on the Dependency Dashboard, PRs and commits: "mealie: v3.31.0".
+    // Image path cut to its last part, linuxserver -ls build number dropped, majors marked.
+    // In a packageRule (not top level) so it overrides the docker datasource's own
+    // "<image> docker tag" defaults. Suffix rules below still append (nuc build) etc.
+    {
+      "matchPackageNames": ["*"],
+      "commitMessageAction": "",
+      "commitMessageTopic": "{{{replace '^.*/' '' depName}}}:",
+      "commitMessageExtra": "{{#if (equals updateType 'digest')}}digest {{{newDigestShort}}}{{else}}{{{replace '-ls\\d+$' '' prettyNewVersion}}}{{#if isMajor}} (major){{/if}}{{/if}}"
+    },
+    // linuxserver
+    {
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["lscr.io/linuxserver/**"],
+      "versioning": "regex:^v?(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:\\.(?<build>\\d+))?(?:-[0-9a-f]+)?(?:_v[\\d.]+)?-ls\\d+$"
+    },
+    // postgres: no major upgrades
+    {
+      "matchPackageNames": ["postgres"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    // portainer: one grouped PR
+    {
+      "matchPackageNames": ["portainer/**"],
+      "groupName": "portainer"
+    },
+    // disabled: no updates offered
+    {
+      "matchPackageNames": [
+        "dgtlmoon/sockpuppetbrowser",
+        "thijsvanloef/palworld-server-docker"
+      ],
+      "enabled": false
+    },
+    // monthly automerge: first of the month, after the CI check passes
+    {
+      "matchPackageNames": [
+        "ghcr.io/kiwix/kiwix-serve",
+        "prometheuscommunity/smartctl-exporter",
+        "ghcr.io/homarr-labs/homarr",
+        "ghcr.io/kieraneglin/pinchflat",
+        "caddy",
+        "postgres"
+      ],
+      "dependencyDashboardApproval": false,
+      "automerge": true,
+      "ignoreTests": false,
+      "schedule": ["on the first day of the month"],
+      "timezone": "America/Chicago"
+    },
+    // nuc Caddy build: never automerge (overrides the monthly "caddy" rule above),
+    // one PR for both versions, wait 3 days so the -builder tag exists and bad releases get pulled
+    {
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["ansible/playbooks/nuc.yml"],
+      "dependencyDashboardApproval": true,
+      "automerge": false,
+      "groupName": "nuc caddy build",
+      "minimumReleaseAge": "3 days",
+      "schedule": ["at any time"],
+      "commitMessageSuffix": "(nuc build)"
+    },
+    // techtop matrix-caddy: label the title so it can't be confused with the nuc build
+    {
+      "matchFileNames": ["ansible/playbooks/techtop.yml"],
+      "matchPackageNames": ["caddy"],
+      "commitMessageSuffix": "(techtop matrix-caddy)"
+    },
+    // synapse: patch releases automerge after the CI check passes
+    {
+      "matchPackageNames": ["ghcr.io/element-hq/synapse"],
+      "matchUpdateTypes": ["patch"],
+      "dependencyDashboardApproval": false,
+      "automerge": true,
+      "ignoreTests": false
+    }
+  ]
+}

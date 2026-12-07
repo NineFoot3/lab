@@ -1,0 +1,271 @@
+# Shares: CIFS mounts (fstab), SMB credentials, recovery scripts, units, Pushover alerts.
+#
+# Adopt one host at a time:
+#   labup shares --limit nuc --check --diff -K
+# The play refuses to run while Borg is running, and during 04:00 to 05:59.
+# Hosts without an entry in shares_hosts are skipped.
+# Run pushover.yml first: the play stops if the shares token is not in /etc/pushover.conf.
+#
+# fstab: only the three cifs lines are managed. Everything else in the file is left alone.
+# The play never remounts anything. A changed fstab line only gets a daemon-reload.
+# Changing a creds path: place the new file first, then change the fstab lines.
+# backup: true keeps the old copy of the credentials file (contains the old password) and of
+# /etc/fstab next to the original. Delete those backups after verifying.
+#
+# Keys in shares_hosts (first three required):
+#   backups_share, restart_containers, require_ethernet
+#   creds_path, creds_owner: default /srv/.smbcreds and root
+#   fstab_opts: full option string per mount (backups, backups_all, storage),
+#     only for a host whose fstab option order differs from the default
+#   restart_note, ethernet_note: comment text for /etc/shares-recovery.conf
+
+- name: Shares (CIFS mounts, recovery scripts, units, Pushover alerts)
+  hosts: borg_hosts
+  become: true
+  vars:
+    shares_nas_ip: "{{ private_ips.landfill }}"
+    shares_creds_path: "{{ shares_hosts[inventory_hostname].creds_path | default('/srv/.smbcreds') }}"
+    shares_creds_owner: "{{ shares_hosts[inventory_hostname].creds_owner | default('root') }}"
+    shares_cifs_opts: "credentials={{ shares_creds_path }},uid=1000,gid=1000,vers=3,iocharset=utf8,nobrl,noserverino,nofail,soft,retrans=2"
+    shares_systemd_opts: "_netdev,x-systemd.automount,x-systemd.mount-timeout=30,x-systemd.idle-timeout=300"
+    shares_restart_note: "{{ shares_hosts[inventory_hostname].restart_note | default('') }}"
+    shares_ethernet_note: "{{ shares_hosts[inventory_hostname].ethernet_note | default(shares_ethernet_note_default) }}"
+    shares_ethernet_note_default: |
+      # Set to 1 on machines that are only sometimes on the LAN (Steam Deck).
+      # When 1, the health check exits immediately if no ethernet is connected.
+    shares_hosts:
+      nuc:
+        backups_share: backups/nuc
+        restart_containers: [kiwix-server]
+        require_ethernet: 0
+      pi4:
+        backups_share: backups/pi4
+        restart_containers: []
+        require_ethernet: 0
+        restart_note: |
+          # No containers on this host bind-mount /mnt, so nothing to restart.
+        ethernet_note: |
+          # Always on the LAN.
+      techtop:
+        backups_share: backups/techtop
+        restart_containers: [qbittorrent, sonarr, radarr, audiobookshelf, pinchflat, plex]
+        require_ethernet: 0
+        fstab_opts:
+          backups: "credentials=/srv/.smbcreds,uid=1000,gid=1000,vers=3,iocharset=utf8,nobrl,noserverino,nofail,x-systemd.automount,x-systemd.mount-timeout=30,x-systemd.idle-timeout=300,_netdev,soft,retrans=2"
+          backups_all: "credentials=/srv/.smbcreds,uid=1000,gid=1000,vers=3,iocharset=utf8,nobrl,noserverino,nofail,x-systemd.automount,x-systemd.mount-timeout=30,x-systemd.idle-timeout=300,_netdev,soft,retrans=2"
+          storage: "credentials=/srv/.smbcreds,uid=1000,gid=1000,vers=3,iocharset=utf8,nobrl,noserverino,nofail,x-systemd.automount,x-systemd.mount-timeout=30,x-systemd.idle-timeout=300,_netdev,cache=none,soft,retrans=2"
+        restart_note: |
+          #
+          # qbittorrent first: it shares gluetun's network namespace, and sonarr
+          # and radarr health-check against it. gluetun itself is not restarted
+          # (it has no /mnt bind mounts), so the namespace survives and
+          # qbittorrent rejoins the same one.
+        ethernet_note: |
+          # Always on the LAN.
+      deck:
+        backups_share: backups/deck
+        restart_containers: [tdarr]
+        require_ethernet: 1
+        restart_note: |
+          #
+          # Tdarr is the orchestrator for the node fleet and will not recover a
+          # dead /mnt/storage on its own, so it is restarted after any recovery.
+        ethernet_note: |
+          # This machine is only on the LAN when docked. When no ethernet is
+          # connected the health check exits immediately: no probes, no mount
+          # attempts, no notifications. Undocked is not an outage.
+      desk:
+        backups_share: backups/desk
+        restart_containers: []
+        require_ethernet: 0
+
+  tasks:
+    - name: Skip hosts that are not adopted yet
+      ansible.builtin.meta: end_host
+      when: inventory_hostname not in shares_hosts
+
+    # ---------- Safety gates ----------
+    - name: Refuse to deploy during the backup window (04:00 to 05:59)
+      ansible.builtin.assert:
+        that: ansible_facts['date_time']['hour'] | int not in [4, 5]
+        fail_msg: "It is {{ ansible_facts['date_time']['hour'] }}h on {{ inventory_hostname }}. Do not deploy shares changes between 04:00 and 06:00."
+      when: not ansible_check_mode
+
+    - name: Check whether a Borg run is in progress  # noqa: command-instead-of-module
+      ansible.builtin.command: systemctl is-active --quiet borg-backup.service borg-check.service
+      register: borg_active
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Refuse to deploy while Borg is running
+      ansible.builtin.assert:
+        that: borg_active.rc != 0
+        fail_msg: "Borg is running on {{ inventory_hostname }}. Try again when it has finished."
+
+    - name: Look for the Pushover sender
+      ansible.builtin.stat:
+        path: /usr/local/bin/pushover
+      register: shares_pushover_bin
+
+    - name: Look for the shares token in /etc/pushover.conf
+      ansible.builtin.command: grep -q '^PUSHOVER_TOKEN_SHARES=' /etc/pushover.conf
+      register: shares_token
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Refuse to continue without Pushover
+      ansible.builtin.assert:
+        that:
+          - shares_pushover_bin.stat.exists
+          - shares_token.rc == 0
+        fail_msg: "Pushover is not ready on {{ inventory_hostname }} (sender or PUSHOVER_TOKEN_SHARES missing). Run: labup pushover --limit {{ inventory_hostname }} -K"
+
+    # ---------- SMB credentials ----------
+    - name: SMB credentials
+      ansible.builtin.copy:
+        dest: "{{ shares_creds_path }}"
+        owner: "{{ shares_creds_owner }}"
+        group: "{{ shares_creds_owner }}"
+        mode: "0600"
+        backup: true
+        content: |
+          username={{ vault_smb_user }}
+          password={{ vault_smb_pass }}
+      no_log: true
+
+    # ---------- fstab (only the three cifs lines) ----------
+    - name: fstab cifs lines
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^\S+\s+{{ item.mp }}\s+cifs\s'
+        line: "{{ item.src }} {{ item.mp }} cifs {{ (shares_hosts[inventory_hostname].fstab_opts | default({})).get(item.key, item.opts) }} 0 0"
+        backup: true
+      loop:
+        - key: backups
+          mp: /mnt/backups
+          src: "//{{ shares_nas_ip }}/{{ shares_hosts[inventory_hostname].backups_share }}"
+          opts: "{{ shares_cifs_opts }},{{ shares_systemd_opts }}"
+        - key: backups_all
+          mp: /mnt/backups_all
+          src: "//{{ shares_nas_ip }}/backups"
+          opts: "{{ shares_cifs_opts }},{{ shares_systemd_opts }}"
+        - key: storage
+          mp: /mnt/storage
+          src: "//{{ shares_nas_ip }}/Storage"
+          opts: "{{ shares_cifs_opts }},cache=none,{{ shares_systemd_opts }}"
+      loop_control:
+        label: "{{ item.mp }}"
+      register: shares_fstab
+
+    # ---------- Per-host settings ----------
+    # Before the scripts: the new shares-common.sh needs NAS_IP from here.
+    - name: shares-recovery.conf
+      ansible.builtin.copy:
+        dest: /etc/shares-recovery.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # /etc/shares-recovery.conf
+          # Per-machine settings for shares-common.sh. NAS_IP is required; everything
+          # else is optional and falls back to the default in shares-common.sh.
+
+          # NAS address (private_ips.landfill in lab-private).
+          NAS_IP={{ shares_nas_ip }}
+
+          # Containers to restart after a share recovers, in dependency order.
+          # Docker resolves bind-mount sources at container start, so a container
+          # started before the remount keeps pointing at the old dead mount.
+          {{ shares_restart_note }}RESTART_CONTAINERS=({{ shares_hosts[inventory_hostname].restart_containers | join(' ') }})
+
+          {{ shares_ethernet_note }}REQUIRE_ETHERNET={{ shares_hosts[inventory_hostname].require_ethernet }}
+
+    # ---------- Scripts ----------
+    - name: shares-common.sh
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/shares/shares-common.sh"
+        dest: /usr/local/lib/shares-common.sh
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Shares scripts
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/shares/{{ item }}"
+        dest: "/usr/local/bin/{{ item }}"
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - mount-shares.sh
+        - check-shares-health.sh
+
+    # ---------- systemd units ----------
+    - name: Shares units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: mount-shares.service
+          content: |
+            [Unit]
+            Description=Wait for and mount CIFS shares
+            After=network-online.target
+            Wants=network-online.target
+            Before=borg-backup.service borg-check.service
+
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/bin/mount-shares.sh
+            RemainAfterExit=yes
+
+            [Install]
+            WantedBy=multi-user.target
+        - name: check-shares-health.service
+          content: |
+            [Unit]
+            Description=Check and repair CIFS share mounts
+            After=network-online.target
+            Wants=network-online.target
+
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/bin/check-shares-health.sh
+            SuccessExitStatus=1
+        - name: check-shares-health.timer
+          content: |
+            [Unit]
+            Description=Run share health check every 60s
+
+            [Timer]
+            OnBootSec=120
+            OnUnitActiveSec=60
+            AccuracySec=5s
+            Unit=check-shares-health.service
+
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+      register: shares_units
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: shares_fstab.changed or shares_units.changed
+
+    - name: Enable mount-shares.service (not started here, it runs at boot)
+      ansible.builtin.systemd:
+        name: mount-shares.service
+        enabled: true
+
+    - name: Enable check-shares-health.timer
+      ansible.builtin.systemd:
+        name: check-shares-health.timer
+        enabled: true
+        state: started

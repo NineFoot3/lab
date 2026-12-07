@@ -1,0 +1,13 @@
+# Ansible collections used by the lab repo.
+# Pinned to exact versions so Renovate can propose updates.
+# Install (also the first step on a rebuilt desk):
+#   ansible-galaxy collection install -r ansible/requirements.yml
+# After merging a Renovate update, apply it with:
+#   ansible-galaxy collection install -r ansible/requirements.yml --upgrade
+collections:
+  - name: community.docker
+    version: "5.4.1"
+  - name: community.general
+    version: "14.1.0"
+  - name: ansible.posix
+    version: "2.2.2"

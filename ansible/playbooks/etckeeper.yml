@@ -1,0 +1,90 @@
+# etckeeper on every host: /etc kept in a local git repo (/etc/.git, root-only).
+# Commits happen on their own: the package manager hook commits before and after
+# every dnf/apt/pacman run (unattended-upgrades and AUR helpers included), and
+# etckeeper.timer commits anything left over once a day. A hand edit to /etc
+# still deserves its own commit with a message:
+#   sudo etckeeper commit "what and why"
+#
+#   labup etckeeper --check --diff -K
+#   labup etckeeper --limit pi4 -K
+#
+# Not managed here, on purpose:
+#   - etckeeper.conf: the packaged default is right on every distro (git,
+#     PUSH_REMOTE=""). /etc holds secrets (shadow, SSH host keys, Wi-Fi and
+#     WireGuard keys), so it never gets pushed anywhere. Borg already backs up
+#     /etc, .git included.
+#   - Pacman's package database is never refreshed here (pacman -Sy without -u
+#     is a partial upgrade). If deck fails to download etckeeper, run a full
+#     `sudo pacman -Syu` on deck first.
+
+- name: etckeeper
+  hosts: all
+  become: true
+
+  tasks:
+    # ---------- package ----------
+    # etckeeper-dnf is the dnf hook; apt's and pacman's hooks ship in the main
+    # package.
+    - name: etckeeper (Fedora)
+      ansible.builtin.dnf:
+        name: [etckeeper, etckeeper-dnf]
+        state: present
+      when: ansible_facts['os_family'] == 'RedHat'
+
+    - name: etckeeper (Debian)
+      ansible.builtin.apt:
+        name: etckeeper
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts['os_family'] == 'Debian'
+
+    - name: etckeeper (Arch)
+      community.general.pacman:
+        name: etckeeper
+        state: present
+      when: ansible_facts['os_family'] == 'Archlinux'
+
+    # ---------- repository ----------
+    # Debian's package does this on install; Fedora's and Arch's don't.
+    - name: Create /etc/.git
+      ansible.builtin.command: etckeeper init
+      args:
+        creates: /etc/.git
+
+    # etckeeper sets the commit author, but git takes the committer name from
+    # root's account (GECOS) field, which is empty on Arch: every commit fails
+    # with "empty ident name". Set it in /etc/.git/config only, the same on
+    # every host. (In --check on a host without /etc/.git yet, this fails:
+    # expected, ignored in check mode only.)
+    - name: Committer name for the /etc repo
+      community.general.git_config:
+        scope: local
+        repo: /etc
+        name: user.name
+        value: root
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    # Gate the first commit on "no commit yet", not on /etc/.git existing: init
+    # can succeed and the commit still fail, which leaves an empty repo.
+    - name: Check for a first commit  # noqa: command-instead-of-module
+      ansible.builtin.command: git -C /etc rev-parse --verify --quiet HEAD
+      register: etc_head
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: First commit
+      ansible.builtin.command: etckeeper commit "Initial commit (lab etckeeper.yml)"
+      changed_when: true
+      when: etc_head.rc != 0
+
+    # ---------- daily autocommit ----------
+    # In --check on a host without etckeeper yet, the unit doesn't exist, so a
+    # failure here is expected and ignored (check mode only).
+    - name: Enable the daily autocommit timer
+      ansible.builtin.systemd:
+        name: etckeeper.timer
+        enabled: true
+        state: started
+      ignore_errors: "{{ ansible_check_mode }}"

@@ -1,0 +1,421 @@
+# desk: Tdarr node (systemd unit, drop-in and SELinux labels), the Claude Code
+# CLI (Anthropic's signed dnf repo), third-party dnf repos, greetd login,
+# firewall openings, Snapper, the local data drives, group membership and
+# node-exporter (scraped by nuc's Prometheus).
+#
+# Not managed here, on purpose:
+#   - /mnt/data/tdarr/tdarr_node (replaced by the `updatetdarr` script from
+#     dotfiles) and /mnt/data/tdarr/configs.
+#   - Docker/containerd (/srv/docker, /srv/containerd, their SELinux
+#     equivalences): to be replaced by Podman. etckeeper commit 1243855 records
+#     what to undo.
+#   - Anything tied to this one install: btrfs subvolume fstab lines,
+#     crypttab/TPM2, kernel/cmdline, NetworkManager br0 bridge, libvirt VMs.
+#     etckeeper's history (sudo git -C /etc log) is the recipe for those.
+#   - CIFS mounts: shares.yml.
+# desk runs this play over a local connection (see inventory.yml).
+#
+#   labup desk --check --diff -K
+
+- name: desk
+  hosts: desk
+  become: true
+  vars:
+    tdarr_dir: /mnt/data/tdarr/tdarr_node
+
+    # Third-party dnf repos. Each key is imported only if its fingerprint
+    # matches. COPRs get includepkgs (one package each); vendor repos don't.
+    # onlyoffice is handled separately: its .repo file belongs to a vendor rpm.
+    desk_repos:
+      - name: brave-browser
+        description: Brave Browser
+        baseurl: https://brave-browser-rpm-release.s3.brave.com/$basearch
+        gpgkey: https://brave-browser-rpm-release.s3.brave.com/brave-core.asc
+        fingerprint:
+          - DBF1A116C220B8C7164F98230686B78420038257
+          - 47D32A74E9A9E013A4B4926C68D513D36A73CD96
+          - B2A3DCA350E67256740DF904DE4EC67BE4B0DCA0
+      - name: claude-desktop-unofficial
+        description: Claude Desktop (unofficial packaging) for Fedora/RHEL
+        baseurl: https://pkg.claude-desktop-debian.dev/rpm/$basearch
+        gpgkey: https://pkg.claude-desktop-debian.dev/KEY.gpg
+        fingerprint: 87494CF73ACC0F23AA9557B86E29E413B912E0F1
+        repo_gpgcheck: true
+        metadata_expire: 1h
+        includepkgs: claude-desktop-unofficial
+      - name: copr:copr.fedorainfracloud.org:atim:starship
+        file: _copr:copr.fedorainfracloud.org:atim:starship
+        description: Copr repo for starship owned by atim
+        baseurl: https://download.copr.fedorainfracloud.org/results/atim/starship/fedora-$releasever-$basearch/
+        gpgkey: https://download.copr.fedorainfracloud.org/results/atim/starship/pubkey.gpg
+        fingerprint: 3986A6355A41A30A824298F0944F6B1990F437F2
+        skip_if_unavailable: true
+        includepkgs: starship
+      - name: copr:copr.fedorainfracloud.org:kylegospo:grub-btrfs
+        file: _copr:copr.fedorainfracloud.org:kylegospo:grub-btrfs
+        description: Copr repo for grub-btrfs owned by kylegospo
+        baseurl: https://download.copr.fedorainfracloud.org/results/kylegospo/grub-btrfs/fedora-$releasever-$basearch/
+        gpgkey: https://download.copr.fedorainfracloud.org/results/kylegospo/grub-btrfs/pubkey.gpg
+        fingerprint: 6B9061FFDF81E03E76BF009923770C5722459A4E
+        skip_if_unavailable: true
+        includepkgs: grub-btrfs
+      - name: copr:copr.fedorainfracloud.org:lizardbyte:stable
+        file: _copr:copr.fedorainfracloud.org:lizardbyte:stable
+        description: Copr repo for stable owned by lizardbyte
+        baseurl: https://download.copr.fedorainfracloud.org/results/lizardbyte/stable/fedora-$releasever-$basearch/
+        gpgkey: https://download.copr.fedorainfracloud.org/results/lizardbyte/stable/pubkey.gpg
+        fingerprint: 1827C306E9944D99DF4CACF143B84301E4F68234
+        skip_if_unavailable: true
+        priority: 1
+        includepkgs: Sunshine
+
+    desk_packages:
+      - brave-browser
+      - claude-desktop-unofficial
+      - onlyoffice-desktopeditors
+      - starship
+      - grub-btrfs
+      - Sunshine
+      - snapper
+      - greetd
+      - tuigreet
+      - syncthing
+      - libvirt-daemon-kvm
+      - node-exporter
+
+    # Sunshine (game streaming) from the LAN and WireGuard; LocalSend from the
+    # LAN only; node-exporter from nuc only. Strings must match firewalld's own normalized form exactly, or
+    # every run reports a change.
+    desk_fw_services: [syncthing, syncthing-gui]
+    desk_fw_rich_rules:
+      - rule family="ipv4" source address="{{ private_subnets.lan }}" port port="47984-47990" protocol="tcp" accept
+      - rule family="ipv4" source address="{{ private_subnets.lan }}" port port="47998-48010" protocol="udp" accept
+      - rule family="ipv4" source address="{{ private_subnets.lan }}" port port="48010" protocol="tcp" accept
+      - rule family="ipv4" source address="{{ private_subnets.lan }}" port port="53317" protocol="tcp" accept
+      - rule family="ipv4" source address="{{ private_subnets.lan }}" port port="53317" protocol="udp" accept
+      - rule family="ipv4" source address="{{ private_subnets.wg }}" port port="47984-47990" protocol="tcp" accept
+      - rule family="ipv4" source address="{{ private_subnets.wg }}" port port="47998-48010" protocol="udp" accept
+      - rule family="ipv4" source address="{{ private_subnets.wg }}" port port="48010" protocol="tcp" accept
+      # node-exporter, for nuc's Prometheus only
+      - rule family="ipv4" source address="{{ private_ips.nuc }}" port port="9100" protocol="tcp" accept
+
+    desk_snapper_configs:
+      - { name: root, path: / }
+      - { name: home, path: /home }
+
+    desk_data_drives:
+      - { path: /mnt/data, uuid: df20571c-9925-4605-8706-a70a6c77e0e4 }
+      - { path: /mnt/data2, uuid: 0f69fdf0-d568-499e-bd7f-4d753dae58a1 }
+
+  tasks:
+    # ---------- dnf repos and packages ----------
+    - name: Import third-party repo signing keys
+      ansible.builtin.rpm_key:
+        key: "{{ item.gpgkey }}"
+        fingerprint: "{{ item.fingerprint }}"
+        state: present
+      loop: "{{ desk_repos }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Third-party dnf repos
+      ansible.builtin.yum_repository:
+        name: "{{ item.name }}"
+        file: "{{ item.file | default(omit) }}"
+        description: "{{ item.description }}"
+        baseurl: "{{ item.baseurl }}"
+        gpgcheck: true
+        gpgkey: "{{ item.gpgkey }}"
+        repo_gpgcheck: "{{ item.repo_gpgcheck | default(omit) }}"
+        metadata_expire: "{{ item.metadata_expire | default(omit) }}"
+        skip_if_unavailable: "{{ item.skip_if_unavailable | default(omit) }}"
+        priority: "{{ item.priority | default(omit) }}"
+        includepkgs: "{{ item.includepkgs | default(omit) }}"
+        enabled: true
+      loop: "{{ desk_repos }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # ONLYOFFICE ships its .repo file inside an rpm (onlyoffice-repo), so it is
+    # installed rather than written: writing it would fight the package. The
+    # repo rpm is checked against the key imported here.
+    - name: Import the ONLYOFFICE signing key
+      ansible.builtin.rpm_key:
+        key: https://download.onlyoffice.com/GPG-KEY-ONLYOFFICE
+        fingerprint: E09CA29F6E178040EF22B4098320CA65CB2DE8E5
+        state: present
+
+    - name: Look for the ONLYOFFICE repo
+      ansible.builtin.stat:
+        path: /etc/yum.repos.d/onlyoffice.repo
+      register: onlyoffice_repo
+
+    - name: Install the ONLYOFFICE repo package
+      ansible.builtin.dnf:
+        name: https://download.onlyoffice.com/repo/centos/main/noarch/onlyoffice-repo.noarch.rpm
+        state: present
+      when: not onlyoffice_repo.stat.exists
+
+    - name: Packages from those repos, plus what the config below needs
+      ansible.builtin.dnf:
+        name: "{{ desk_packages }}"
+        state: present
+
+    # ---------- users ----------
+    # append: only adds; other groups (wheel, docker) are left alone.
+    - name: richard in the libvirt group
+      ansible.builtin.user:
+        name: richard
+        groups: libvirt
+        append: true
+
+    # ---------- storage ----------
+    - name: Local data drives
+      ansible.posix.mount:
+        path: "{{ item.path }}"
+        src: "UUID={{ item.uuid }}"
+        fstype: ext4
+        opts: defaults,nofail,noatime,exec
+        dump: "0"
+        passno: "2"
+        state: mounted
+      loop: "{{ desk_data_drives }}"
+      loop_control:
+        label: "{{ item.path }}"
+
+    # ---------- Snapper ----------
+    # create-config also makes the .snapshots subvolume and adds the config to
+    # SNAPPER_CONFIGS in /etc/sysconfig/snapper. On a rebuild it fails if
+    # /.snapshots already exists (e.g. the root/.snapshots fstab line was
+    # restored first): run this before adding that line.
+    - name: Create the Snapper configs
+      ansible.builtin.command: snapper -c {{ item.name }} create-config {{ item.path }}
+      args:
+        creates: /etc/snapper/configs/{{ item.name }}
+      loop: "{{ desk_snapper_configs }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # The package template with: ALLOW_USERS=richard, SYNC_ACL=yes and
+    # shorter retention (root 5h/7d/4w, home 24h/7d/4w; home has no number
+    # cleanup).
+    - name: Snapper config contents
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/snapper/{{ item.name }}"
+        dest: /etc/snapper/configs/{{ item.name }}
+        owner: root
+        group: root
+        mode: "0640"
+      loop: "{{ desk_snapper_configs }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # grub-btrfs.path regenerates the GRUB snapshot menu when snapshots change
+    - name: Snapper timers and grub-btrfs watcher
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - snapper-timeline.timer
+        - snapper-cleanup.timer
+        - snapper-boot.timer
+        - grub-btrfs.path
+
+    # ---------- firewall ----------
+    - name: Firewall services (public zone)
+      ansible.posix.firewalld:
+        zone: public
+        service: "{{ item }}"
+        permanent: true
+        immediate: true
+        state: enabled
+      loop: "{{ desk_fw_services }}"
+
+    - name: Firewall rich rules for Sunshine and LocalSend (public zone)
+      ansible.posix.firewalld:
+        zone: public
+        rich_rule: "{{ item }}"
+        permanent: true
+        immediate: true
+        state: enabled
+      loop: "{{ desk_fw_rich_rules }}"
+
+    # Keeps the kernel from handing Sunshine's ports to outgoing connections.
+    # A whole file (not the sysctl module) so it can carry the banner.
+    - name: Reserve the Sunshine ports
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/sunshine/90-sunshine-ports.conf"
+        dest: /etc/sysctl.d/90-sunshine-ports.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Load the Sunshine port reservation
+
+    # ---------- login ----------
+    - name: greetd config (tuigreet, then niri)
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/greetd/config.toml"
+        dest: /etc/greetd/config.toml
+        owner: root
+        group: root
+        mode: "0644"
+
+    # Enabled only, never started/restarted: that would kill the running session
+    - name: Enable greetd
+      ansible.builtin.systemd:
+        name: greetd.service
+        enabled: true
+
+    # ---------- SELinux ----------
+    - name: SELinux policy tools (needed by sefcontext)
+      ansible.builtin.dnf:
+        name: policycoreutils-python-utils
+        state: present
+
+    - name: Persistent bin_t labels for the Tdarr binaries
+      community.general.sefcontext:
+        target: "{{ tdarr_dir }}/{{ item }}"
+        setype: bin_t
+        ftype: f
+        state: present
+      loop:
+        - Tdarr_Node
+        - Tdarr_Node_Tray
+
+    - name: Look for the Tdarr binary
+      ansible.builtin.stat:
+        path: "{{ tdarr_dir }}/Tdarr_Node"
+      register: tdarr_bin
+
+    - name: Apply the labels to the files that exist now
+      ansible.builtin.command: restorecon -v {{ tdarr_dir }}/Tdarr_Node {{ tdarr_dir }}/Tdarr_Node_Tray
+      register: tdarr_restorecon
+      changed_when: "'Relabeled' in tdarr_restorecon.stdout"
+      when: tdarr_bin.stat.exists
+
+    # ---------- systemd ----------
+    # Every file this play writes starts with the MANAGED BY ANSIBLE banner,
+    # naming its source in this repo. Keep it when adding new ones.
+    - name: Tdarr node service
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/tdarr-node.service.j2"
+        dest: /etc/systemd/system/tdarr-node.service
+        owner: root
+        group: root
+        mode: "0644"
+      register: tdarr_service
+
+    - name: Tdarr node drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/tdarr-node.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Tdarr node drop-in
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/tdarr/override.conf"
+        dest: /etc/systemd/system/tdarr-node.service.d/override.conf
+        owner: root
+        group: root
+        mode: "0644"
+      register: tdarr_dropin
+
+    - name: NumLock on the virtual consoles (before greetd starts)
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/numlock/numlock.service"
+        dest: /etc/systemd/system/numlock.service
+        owner: root
+        group: root
+        mode: "0644"
+      register: numlock_service
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: tdarr_service.changed or tdarr_dropin.changed or numlock_service.changed
+
+    - name: Enable the NumLock service
+      ansible.builtin.systemd:
+        name: numlock.service
+        enabled: true
+
+    # Enabled only, never forced to started: updatetdarr stops and starts it
+    - name: Enable the Tdarr node service
+      ansible.builtin.systemd:
+        name: tdarr-node.service
+        enabled: true
+
+    # ---------- node-exporter ----------
+    # The package ships two units that run the same thing, node_exporter.service
+    # and prometheus-node-exporter.service. Only the second is used: enabling
+    # both would fight over port 9100.
+    - name: node-exporter options
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/node-exporter/prometheus-node-exporter"
+        dest: /etc/default/prometheus-node-exporter
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart node-exporter
+
+    - name: Enable node-exporter
+      ansible.builtin.systemd:
+        name: prometheus-node-exporter.service
+        enabled: true
+        state: started
+      ignore_errors: "{{ ansible_check_mode }}"  # unit missing in --check before the first install
+
+    # ---------- Claude Code ----------
+    # Key is only imported if its fingerprint matches; the repo is limited to
+    # the one package with includepkgs. Updates come with normal dnf upgrades.
+    # "latest" channel, to match what Claude Code's own update check compares
+    # against (on "stable" it reports an update that dnf can't install).
+    - name: Import Claude Code signing key
+      ansible.builtin.rpm_key:
+        key: https://downloads.claude.ai/keys/claude-code.asc
+        fingerprint: 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
+        state: present
+
+    - name: Claude Code dnf repo
+      ansible.builtin.yum_repository:
+        name: claude-code
+        description: Claude Code
+        baseurl: https://downloads.claude.ai/claude-code/rpm/latest
+        gpgcheck: true
+        gpgkey: https://downloads.claude.ai/keys/claude-code.asc
+        includepkgs: claude-code
+        enabled: true
+
+    - name: Install Claude Code
+      ansible.builtin.dnf:
+        name: claude-code
+        state: present
+
+    # The Claude Code status line (dotfiles claude/.claude/statusline.sh) needs
+    # jq. Already pulled in by lvm2/akmods; listed so it doesn't depend on them.
+    - name: jq for the Claude Code status line
+      ansible.builtin.dnf:
+        name: jq
+        state: present
+
+    # ---------- dotfiles ----------
+    # Secret scan in the dotfiles and lab git hooks (.githooks/).
+    - name: gitleaks for the dotfiles and lab git hooks
+      ansible.builtin.dnf:
+        name: gitleaks
+        state: present
+
+  handlers:
+    - name: Restart node-exporter
+      ansible.builtin.systemd:
+        name: prometheus-node-exporter.service
+        state: restarted
+
+    # Applies the reservation to the running kernel (the file alone only
+    # takes effect at boot).
+    - name: Load the Sunshine port reservation
+      ansible.builtin.command: sysctl -p /etc/sysctl.d/90-sunshine-ports.conf
+      changed_when: true
