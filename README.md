@@ -52,7 +52,8 @@ Some updates skip the dashboard and automerge after CI passes (see `renovate.jso
 │   ├── ansible.cfg
 │   ├── inventory.yml
 │   └── requirements.yml    <--- pinned Galaxy collections
-├── docs/runbooks/          <--- by-hand procedures per host (junkyard)
+├── docs/                   <--- write-ups (junkyard's disk encryption)
+│   └── runbooks/           <--- by-hand procedures per host (junkyard)
 └── renovate.json5          <--- Renovate settings
 ```
 

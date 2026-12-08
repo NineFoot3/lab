@@ -23,7 +23,10 @@ play: registration, packages, dnf-automatic, the kernel + ZFS hold, SSH
 hardening, firewalld, Cockpit, node-exporter and Pushover alerts. The
 journal is persistent (`journal.yml`, all hosts), so `journalctl -b -1`
 shows the previous boot. The boot disk unlocks by itself (Tang on nuc + Clevis,
-`nbde.yml`, section 11). Next: the data drives (sections 9 and 10).
+`nbde.yml`, section 11). The data drives are installed and passed burn-in
+(SMART long test and a `badblocks` write + read pass, both clean, 2026-12; the second
+long test in 10d skipped on purpose). Next: LUKS2
+and the pool (section 9).
 
 **If Tang (nuc) or the TPM can't answer, the boot waits for the LUKS
 passphrase at junkyard's console** (monitor + keyboard). dnf-automatic never
@@ -53,7 +56,7 @@ reboots.
 | Board | MSI PRO B760-P WIFI DDR4 | |
 | RAM | 32 GB DDR4-3200, 2 sticks | Non-ECC. Memtest86+ ~20 passes clean |
 | Boot | Samsung 970 PRO 512 GB (NVMe) | |
-| Data | 2x Toshiba MG08ACA16TE 16 TB (refurbished) | Not installed yet. ZFS mirror on LUKS2 |
+| Data | 2x Toshiba MG08ACA16TE 16 TB (refurbished) | Installed (SATA5, SATA6); burn-in passed. ZFS mirror on LUKS2 (next) |
 | Case | Fractal Define 7 XL | Room for more mirror pairs |
 | TPM | Intel PTT (firmware TPM 2.0) | One of the two Clevis pins for the boot disk (section 9) |
 
@@ -590,7 +593,7 @@ touches the data drives until Richard says so.
 
 - OpenZFS kABI-tracking kmod from the `zfs-kmod` repo, no DKMS, Secure Boot off. Kernel + ZFS hold (section 8).
 - Pool `junk`: a mirror of the two 16 TB drives on onboard SATA, by `/dev/disk/by-id/` names. Growing later: `zpool add junk mirror <disk3> <disk4>`. More SATA later: an ASM1166 card (AHCI, in-kernel driver). **Not** an LSI 9211-8i: RHEL dropped SAS2008 support.
-- Encryption (revised 2026-12-01): **LUKS2 on every disk.**
+- Encryption (revised 2026-12-01): **LUKS2 on every disk.** Explained for a reader, with a table of scenarios: [`docs/junkyard-encryption.md`](../junkyard-encryption.md).
   - Boot disk: LUKS2 from the installer (section 3). Unlocked at boot by **Clevis** with an `sss` policy at threshold 2: **Tang on nuc AND the TPM2** (PCR 7). The passphrase stays as the fallback keyslot (Vaultwarden, paper, and `vault_junkyard_luks_passphrase` in junkyard's vault (lab-private), which the bind task needs).
   - Tang on nuc: the Debian `tang` package (the `nbde_server` system role is RHEL-family only), socket-activated on **7500/tcp** (Caddy has 80), open to junkyard only. Keys in `/srv/tang` through a systemd drop-in, so nuc's Borg backs them up (it covers `/srv`, not `/var/lib/tang`).
   - Clevis on junkyard: `clevis luks bind` in a task (the `nbde_client` role isn't used: it's built around Tang-only bindings), skipped if `clevis luks list` already shows the binding. The binding is pinned to Tang's signing-key thumbprint, read on nuc in the same run. `clevis-dracut`, and `rd.neednet=1` plus a static `ip=` (`<junkyard-ip>`, no DHCP: the initramfs DHCP lease took 65 s) built into every initramfs (dracut `kernel_cmdline`). The running system keeps that network profile for the boot, so `ip=` carries the DNS server too. If junkyard's IP ever changes, change it in `nbde.yml` as well as on the UDM. junkyard's switch port is set to Edge (no 30 s spanning-tree wait at link-up; section 11, "Boot time"). The Tang URL uses nuc's IP, not its name. All in `nbde.yml` (section 11).
@@ -779,6 +782,8 @@ tmux keeps the runs going if SSH drops. Reattach with `tmux attach -t burnin`.
 **Done when:** both passes report 0 bad blocks and 0 errors.
 
 ### 10d. Second long test and comparison
+
+Skipped on purpose for the first two drives (2026-12): 10b and 10c were clean.
 
 1. **junkyard:** Start drive A's second long test:
    ```
