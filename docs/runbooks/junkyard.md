@@ -1174,5 +1174,65 @@ with the keyfile.
 3. **desk:** Record both drives in lab-private `docs/junkyard-drives.md`: name, serial, SATA port, date added.
 
 **Done when:** both trays carry their names and the record is committed in
-lab-private. Next: `crypttab` in the play and a reboot test, then the
-pool on the two `/dev/mapper` devices (steps to come).
+lab-private.
+
+### 12f. crypttab and a reboot test
+
+The play writes one `crypttab` line per drive (`junkyard_data_luks` in
+`junkyard.yml`) and checks the keyfile is there and root-only. It never
+creates the keyfile. The reboot proves the drives open by themselves, while
+they're still empty.
+
+1. **desk:** Go to the repo:
+   ```
+   cd ~/git/lab/ansible
+   ```
+2. **desk:** Dry run. Expect `changed` only for `Data drives in crypttab` (`junk-a` and `junk-b`):
+   ```
+   labup junkyard --check --diff
+   ```
+3. **desk:** Apply it:
+   ```
+   labup junkyard
+   ```
+4. **junkyard:** Check the file: the boot disk's line (`luks-...`) unchanged, plus `junk-a` and `junk-b`, each with `UUID=...`, `/etc/luks-keys/junk.key` and `luks`:
+   ```
+   sudo cat /etc/crypttab
+   ```
+5. **junkyard:** Build a test initramfs to the side. It doesn't touch `/boot`; it shows what the next real one will contain:
+   ```
+   sudo dracut /var/tmp/initramfs-test.img
+   ```
+6. **junkyard:** Check the keyfile isn't in it (the initramfs is unencrypted). No output expected:
+   ```
+   sudo lsinitrd /var/tmp/initramfs-test.img | grep luks-keys
+   ```
+7. **junkyard:** Check its `crypttab` has only the boot disk's line, no `junk-a` or `junk-b`:
+   ```
+   sudo lsinitrd -f etc/crypttab /var/tmp/initramfs-test.img
+   ```
+8. **junkyard:** Delete the test image:
+   ```
+   sudo rm /var/tmp/initramfs-test.img
+   ```
+9. **junkyard:** Reboot:
+   ```
+   sudo systemctl reboot
+   ```
+10. **junkyard (console):** Watch, don't type. The boot disk unlocks by itself as usual (section 11b), and nothing asks for the data drives.
+11. **desk:** Log in:
+    ```
+    ssh junkyard
+    ```
+12. **junkyard:** Check both drives opened: a `crypt` device `junk-a` and `junk-b`, one under each partition:
+    ```
+    lsblk -o NAME,TYPE,PARTLABEL /dev/disk/by-partlabel/junk-a /dev/disk/by-partlabel/junk-b
+    ```
+13. **junkyard:** Check nothing failed. Expect `0 loaded units listed`:
+    ```
+    systemctl --failed
+    ```
+
+**Done when:** after the reboot both drives are open without any typing, and
+the keyfile isn't in the initramfs. Next: the pool on the two `/dev/mapper`
+devices (steps to come).

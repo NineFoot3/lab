@@ -4,7 +4,8 @@
 # COPR, base packages, dnf-automatic, the OpenZFS repo choice, the kernel + ZFS
 # hold and pinned boot kernel, the ZFS hostid, Pushover alerts (boot check,
 # kmod watcher, failed units), authorized_keys, SSH hardening, /home and
-# /tmp mount options, the home LV size, Cockpit, node-exporter, firewalld.
+# /tmp mount options, the home LV size, the data drives in crypttab, Cockpit,
+# node-exporter, firewalld.
 #
 #   labup junkyard --check --diff
 #   labup junkyard
@@ -23,6 +24,8 @@
 #   - The installer's choices (partitions, VG, user): see the runbook.
 #   - Installing zfs-release and zfs: by hand, with the key fingerprint check
 #     (runbook). This play only checks they're there.
+#   - The data drives' LUKS2 setup and keyfile: by hand (runbook section 12).
+#     This play only checks the keyfile and writes the crypttab lines.
 #   - The ZFS pool: by hand (runbook).
 #   - Unlocking the boot disk (Tang on nuc + Clevis): nbde.yml.
 #   - etckeeper (etckeeper.yml) and the motd (motd.yml).
@@ -99,6 +102,15 @@
     junkyard_vg: rhel_junkyard
     junkyard_lvs:
       - { lv: home, size: 50g }
+
+    # Data drives (runbook section 12): LUKS2 on one GPT partition each,
+    # opened at boot with a keyfile on the encrypted root. By the LUKS UUID
+    # (cryptsetup luksUUID), never a by-id path: those contain the serials.
+    # Names follow the runbook's rules (arrival order, never reused).
+    junkyard_luks_keyfile: /etc/luks-keys/junk.key
+    junkyard_data_luks:
+      - { name: junk-a, uuid: 5217e9aa-1645-405f-95c0-33496507d48f }
+      - { name: junk-b, uuid: 7e4c068f-c3a4-4e11-a3ca-3c103d40b277 }
 
     # SSH from the LAN and WireGuard; Cockpit (via nuc's Caddy) and
     # node-exporter (nuc's Prometheus) from nuc only. Strings must match
@@ -585,6 +597,52 @@
       check_mode: false
 
     # ---------- Storage ----------
+    # The data drives open at boot (systemd-cryptsetup, from crypttab) before
+    # the pool import: zfs-import-cache.service runs After=cryptsetup.target.
+    # The keyfile is made by hand (runbook 12c) and never leaves junkyard;
+    # the play only checks it's there and keeps it root-only.
+    # No nofail: it would drop the ordering before cryptsetup.target, and the
+    # import could race the unlock. A missing drive should cost the default
+    # 90 s device wait, then the boot goes on and the pool imports degraded
+    # (not tested). A keyfile that no longer fits makes the boot wait for the
+    # drive's passphrase at the console.
+    - name: Look for the data-drive keyfile
+      ansible.builtin.stat:
+        path: "{{ junkyard_luks_keyfile }}"
+      register: junkyard_keyfile
+
+    - name: Refuse to continue without the keyfile (runbook 12c)
+      ansible.builtin.assert:
+        that: junkyard_keyfile.stat.exists
+        fail_msg: >-
+          {{ junkyard_luks_keyfile }} is missing. On a reinstall, make a new
+          one and add it to each data drive with the passphrase (runbook 12c).
+        quiet: true
+
+    - name: Keyfile folder and keyfile root-only
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: "{{ item.state }}"
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ junkyard_luks_keyfile | dirname }}", state: directory, mode: "0700" }
+        - { path: "{{ junkyard_luks_keyfile }}", state: file, mode: "0600" }
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: Data drives in crypttab
+      community.general.crypttab:
+        name: "{{ item.name }}"
+        backing_device: "UUID={{ item.uuid }}"
+        password: "{{ junkyard_luks_keyfile }}"
+        opts: luks
+        state: present
+      loop: "{{ junkyard_data_luks }}"
+      loop_control:
+        label: "{{ item.name }}"
+
     # fstab only (state: present); the new options apply at the next boot.
     # Remounting live isn't safe here: /home moves to a new LV by hand
     # (runbook), and a tmpfs over /tmp would hide running programs' sockets.
