@@ -25,8 +25,9 @@ journal is persistent (`journal.yml`, all hosts), so `journalctl -b -1`
 shows the previous boot. The boot disk unlocks by itself (Tang on nuc + Clevis,
 `nbde.yml`, section 11). The data drives are installed and passed burn-in
 (SMART long test and a `badblocks` write + read pass, both clean, 2026-12; the second
-long test in 10d skipped on purpose). Next: LUKS2
-(section 12), then the pool (section 9).
+long test in 10d skipped on purpose). Both are LUKS2 (`junk-a`, `junk-b`) and
+open at boot from `crypttab` with the keyfile (section 12, 2026-12-08). Next:
+the pool `junk` (section 13), then datasets, Samba and the rest of section 9.
 
 **If Tang (nuc) or the TPM can't answer, the boot waits for the LUKS
 passphrase at junkyard's console** (monitor + keyboard). dnf-automatic never
@@ -46,6 +47,7 @@ reboots.
 10. [Data drives: install and burn-in](#10-data-drives-install-and-burn-in)
 11. [Network-bound unlock (Tang + Clevis)](#11-network-bound-unlock-tang--clevis)
 12. [Data drives: LUKS2](#12-data-drives-luks2)
+13. [The pool](#13-the-pool)
 
 ---
 
@@ -588,12 +590,12 @@ confirms the repo and the host agree again).
 ## 9. ZFS plan (data drives)
 
 **Plan only.** Each part gets full numbered steps before it's done. LUKS2 on
-the data drives: section 12. The pool: steps to come.
+the data drives: section 12. The pool: section 13.
 
 ### Decisions (2026-11-30)
 
 - OpenZFS kABI-tracking kmod from the `zfs-kmod` repo, no DKMS, Secure Boot off. Kernel + ZFS hold (section 8).
-- Pool `junk`: a mirror of the two 16 TB drives on onboard SATA, by `/dev/disk/by-id/` names. Growing later: `zpool add junk mirror <disk3> <disk4>`. More SATA later: an ASM1166 card (AHCI, in-kernel driver). **Not** an LSI 9211-8i: RHEL dropped SAS2008 support.
+- Pool `junk`: a mirror of the two 16 TB drives on onboard SATA, on their LUKS2 devices (`/dev/mapper/junk-a`, `/dev/mapper/junk-b`; section 12). Growing later: two more drives through section 12 (next names), then `zpool add junk mirror /dev/mapper/<name3> /dev/mapper/<name4>`. More SATA later: an ASM1166 card (AHCI, in-kernel driver). **Not** an LSI 9211-8i: RHEL dropped SAS2008 support.
 - Encryption (revised 2026-12-01): **LUKS2 on every disk.** Explained for a reader, with a table of scenarios: [`docs/junkyard-encryption.md`](../junkyard-encryption.md).
   - Boot disk: LUKS2 from the installer (section 3). Unlocked at boot by **Clevis** with an `sss` policy at threshold 2: **Tang on nuc AND the TPM2** (PCR 7). The passphrase stays as the fallback keyslot (Vaultwarden, paper, and `vault_junkyard_luks_passphrase` in junkyard's vault (lab-private), which the bind task needs).
   - Tang on nuc: the Debian `tang` package (the `nbde_server` system role is RHEL-family only), socket-activated on **7500/tcp** (Caddy has 80), open to junkyard only. Keys in `/srv/tang` through a systemd drop-in, so nuc's Borg backs them up (it covers `/srv`, not `/var/lib/tang`).
@@ -1234,5 +1236,112 @@ they're still empty.
     ```
 
 **Done when:** after the reboot both drives are open without any typing, and
-the keyfile isn't in the initramfs. Next: the pool on the two `/dev/mapper`
-devices (steps to come).
+the keyfile isn't in the initramfs. Next: the pool (section 13).
+
+---
+
+## 13. The pool
+
+Why the options: section 9, "Decisions". Made on the two LUKS2 devices from
+section 12, never on the raw drives: ZFS must only ever see
+`/dev/mapper/junk-a` and `/dev/mapper/junk-b`.
+
+| Option | Where | Why |
+|---|---|---|
+| `ashift=12` | pool | 4 KiB blocks, the drives' physical sector size. **Fixed for good** per vdev |
+| `autoexpand=on` | pool | Grows when both drives of a mirror are replaced with bigger ones |
+| `compression=lz4` | every dataset (inherited) | Cheap, skips data that doesn't compress |
+| `atime=off` | inherited | No write on every read |
+| `xattr=sa` | inherited | Extended attributes in the file's own metadata; SELinux labels are xattrs |
+| `acltype=posixacl` | inherited | POSIX ACLs, for Samba |
+| `dnodesize=auto` | inherited | Room for those attributes, used with `xattr=sa` |
+| `normalization=formD` | inherited | Unicode names as macOS sends them over SMB. **Only settable at creation**; turns on `utf8only` too |
+| `canmount=off` | pool root only | Nothing lives in the pool root, only in datasets under `/junk` |
+
+The datasets themselves come later: their list is still open (section 9).
+
+The pool records the hostid (`junkyard_hostid` in the play): a different one
+on import means `zpool import -f`. Step 2 checks it.
+
+### 13a. Create
+
+1. **desk:** Log in:
+   ```
+   ssh junkyard
+   ```
+2. **junkyard:** Check the hostid is the play's (`73b8a4fa`):
+   ```
+   hostid
+   ```
+3. **junkyard:** Check both LUKS devices are open, one under each partition:
+   ```
+   lsblk -o NAME,TYPE,PARTLABEL /dev/disk/by-partlabel/junk-a /dev/disk/by-partlabel/junk-b
+   ```
+4. **junkyard:** Check there's no pool yet. Expect `no pools available`:
+   ```
+   zpool list
+   ```
+5. **junkyard:** Dry run. `-n` only prints the layout it would create: `junk`, then `mirror`, then `junk-a` and `junk-b` under it. Nothing is written:
+   ```
+   sudo zpool create -n -o ashift=12 -o autoexpand=on -O compression=lz4 -O atime=off -O xattr=sa -O acltype=posixacl -O dnodesize=auto -O normalization=formD -O canmount=off junk mirror /dev/mapper/junk-a /dev/mapper/junk-b
+   ```
+6. **junkyard:** Create it: the same command without `-n`. `-o` sets pool properties, `-O` the root dataset's, which every dataset inherits. If it complains that a device is in use or has a filesystem on it, **stop**: never add `-f` without checking why:
+   ```
+   sudo zpool create -o ashift=12 -o autoexpand=on -O compression=lz4 -O atime=off -O xattr=sa -O acltype=posixacl -O dnodesize=auto -O normalization=formD -O canmount=off junk mirror /dev/mapper/junk-a /dev/mapper/junk-b
+   ```
+
+**Done when:** step 6 printed nothing (no output means it worked).
+
+### 13b. Check
+
+1. **junkyard:** Pool health: `state: ONLINE`, and `junk`, `mirror-0`, `junk-a`, `junk-b` all `ONLINE` with `0 0 0` errors:
+   ```
+   zpool status junk
+   ```
+2. **junkyard:** Pool properties. Expect `ashift 12` and `autoexpand on`:
+   ```
+   zpool get ashift,autoexpand junk
+   ```
+3. **junkyard:** Root dataset properties. Expect the values from the table and `utf8only on`. `SOURCE` is `local` for the ones set in step 6; `normalization` and `utf8only` show `-` (fixed at creation), `mountpoint` shows `default`:
+   ```
+   zfs get compression,atime,xattr,acltype,dnodesize,normalization,utf8only,canmount,mountpoint junk
+   ```
+4. **junkyard:** Size and mount. Expect a bit under 14.6T available (ZFS holds a little back), and `MOUNTPOINT` `/junk` (not mounted itself: `canmount=off`):
+   ```
+   zfs list junk
+   ```
+5. **junkyard:** Check the pool is in the cache file that `zfs-import-cache.service` reads at boot:
+   ```
+   ls -l /etc/zfs/zpool.cache
+   ```
+
+**Done when:** all of the above match.
+
+### 13c. Reboot test
+
+1. **junkyard:** Reboot:
+   ```
+   sudo systemctl reboot
+   ```
+2. **junkyard (console):** Watch, don't type. The boot disk unlocks by itself as usual.
+3. **desk:** Log in:
+   ```
+   ssh junkyard
+   ```
+4. **junkyard:** Check the pool came back by itself, `ONLINE` with both drives:
+   ```
+   zpool status junk
+   ```
+5. **junkyard:** Check the import ran after the drives opened. Expect the two `junk-a` and `junk-b` unlock lines (`systemd-cryptsetup`), then the import:
+   ```
+   journalctl -b -o short-monotonic -u 'systemd-cryptsetup@junk*' -u zfs-import-cache.service
+   ```
+6. **junkyard:** Check nothing failed. Expect `0 loaded units listed`:
+   ```
+   systemctl --failed
+   ```
+
+**Done when:** the pool is `ONLINE` after a reboot without any typing. Next
+(section 9): the dataset list, then datasets and their SELinux labels, the
+scrub timer, ZED and smartd alerts, and the boot check extended to the pool,
+in the play.
