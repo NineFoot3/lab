@@ -7,7 +7,7 @@
 #    If gitleaks is missing, the commit is blocked rather than let through unscanned.
 #
 # 2. private strings: identifying details (names, domain, account IDs) listed in
-#    ~/.config/git/private-strings (from the `private` repo; shared with dotfiles).
+#    ~/.config/git/private-strings (from the `dotfiles-private` repo; shared with dotfiles).
 #    Checks the full staged version of every added/changed file, plus file paths.
 #    Scanning whole files (not just added lines) means touching a file that still
 #    contains an old private string also blocks, so leftovers get noticed.

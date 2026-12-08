@@ -16,7 +16,7 @@
 
 top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "Run inside the lab repo." >&2; exit 2; }
 list="${XDG_CONFIG_HOME:-$HOME/.config}/git/private-strings"
-[ -r "$list" ] || { echo "Needs the private-strings list (private repo, git package)." >&2; exit 2; }
+[ -r "$list" ] || { echo "Needs the private-strings list (dotfiles-private repo, git package)." >&2; exit 2; }
 command -v gitleaks >/dev/null 2>&1 || { echo "Needs gitleaks (the hook blocks without it)." >&2; exit 2; }
 
 # Absolute paths for the fake-tool tests: a fake must never exec itself.
