@@ -1044,6 +1044,11 @@ locked. That's harmless: open them again with 12d.
 
 ### 12b. Partition and format
 
+`<A>` and `<B>` are **full paths**, not serials:
+`/dev/disk/by-id/ata-TOSHIBA_MG08ACA16TE_<serial>`. Steps 3 to 5 find them.
+Don't use `/dev/sdX`: the kernel hands those letters out at each boot, in
+whatever order it finds the drives.
+
 1. **desk:** Log in:
    ```
    ssh junkyard
@@ -1052,35 +1057,56 @@ locked. That's harmless: open them again with 12d.
    ```
    pgrep -a badblocks
    ```
-3. **junkyard:** Check both drives: two TOSHIBA drives of about 14.6T, no partitions under them, `FSTYPE` empty:
+3. **junkyard:** List every disk with its serial. Expect two TOSHIBA drives of about 14.6T, each with no partitions under it and `FSTYPE` empty. Note which `sdX` has which serial (compare with lab-private `docs/junkyard-drives.md`):
    ```
-   lsblk -o NAME,SIZE,MODEL,FSTYPE,PARTLABEL <A> <B>
+   lsblk -o NAME,SIZE,MODEL,FSTYPE,PARTLABEL,SERIAL
    ```
-4. **junkyard:** Partition drive A: a GPT table and one partition named `junk-a`, from 1 MiB to the end:
+4. **junkyard:** List the drives' by-id paths. Use the two lines without `-part`. Each ends in the serial, and its arrow (`-> ../../sdX`) must match step 3. The one with `junk-a`'s serial is `<A>`, the other `<B>`:
+   ```
+   ls -l /dev/disk/by-id/ | grep ata-TOSHIBA
+   ```
+5. **junkyard:** Check `<A>` once more, pasted in full. It must point at the `sdX` that step 3 showed with `junk-a`'s serial, never at anything `nvme`:
+   ```
+   ls -l <A>
+   ```
+6. **junkyard:** Partition drive A. This erases whatever is on `<A>`, and `-s` means nobody asks first:
    ```
    sudo parted -s <A> mklabel gpt mkpart junk-a 1MiB 100%
    ```
-5. **junkyard:** Same for drive B:
+
+   | Part | What it does |
+   |---|---|
+   | `-s` | `--script`: parted asks no questions. A flag for parted, not part of the path. Steps 3 to 5 are the "are you sure?" |
+   | `<A>` | The full by-id path from step 4 |
+   | `mklabel gpt` | Writes a new, empty GPT partition table. The destructive part |
+   | `mkpart junk-a` | Makes one partition. On GPT the word after `mkpart` is its name, which becomes `/dev/disk/by-partlabel/junk-a` |
+   | `1MiB 100%` | From 1 MiB (aligned to the 4 KiB sectors) to the end of the disk |
+
+7. **junkyard:** Same check for `<B>` (must point at the other `sdX`):
+   ```
+   ls -l <B>
+   ```
+8. **junkyard:** Partition drive B:
    ```
    sudo parted -s <B> mklabel gpt mkpart junk-b 1MiB 100%
    ```
-6. **junkyard:** Check each drive now has one partition, `junk-a` on A and `junk-b` on B:
+9. **junkyard:** Check each drive now has one partition: `junk-a` under the `sdX` with `junk-a`'s serial, `junk-b` under the other:
    ```
-   lsblk -o NAME,SIZE,PARTLABEL <A> <B>
+   lsblk -o NAME,SIZE,PARTLABEL,SERIAL
    ```
-7. **junkyard:** Format A's partition. Type `YES`, then paste the passphrase twice. `--sector-size 4096` encrypts in 4 KiB units, matching the drives' physical sectors and the pool's `ashift=12`; the rest are the defaults (AES-XTS, 512-bit key, argon2id):
-   ```
-   sudo cryptsetup luksFormat --type luks2 --sector-size 4096 --label junk-a /dev/disk/by-partlabel/junk-a
-   ```
-8. **junkyard:** Same for B:
-   ```
-   sudo cryptsetup luksFormat --type luks2 --sector-size 4096 --label junk-b /dev/disk/by-partlabel/junk-b
-   ```
-9. **junkyard:** Test the passphrase on A. No error means it's right:
-   ```
-   sudo cryptsetup open --test-passphrase /dev/disk/by-partlabel/junk-a
-   ```
-10. **junkyard:** Same for B:
+10. **junkyard:** Format A's partition. Type `YES`, then paste the passphrase twice. `--sector-size 4096` encrypts in 4 KiB units, matching the drives' physical sectors and the pool's `ashift=12`; the rest are the defaults (AES-XTS, 512-bit key, argon2id). From here on, the `by-partlabel` paths are used: no serials, and they can only name the right partition:
+    ```
+    sudo cryptsetup luksFormat --type luks2 --sector-size 4096 --label junk-a /dev/disk/by-partlabel/junk-a
+    ```
+11. **junkyard:** Same for B:
+    ```
+    sudo cryptsetup luksFormat --type luks2 --sector-size 4096 --label junk-b /dev/disk/by-partlabel/junk-b
+    ```
+12. **junkyard:** Test the passphrase on A. No error means it's right:
+    ```
+    sudo cryptsetup open --test-passphrase /dev/disk/by-partlabel/junk-a
+    ```
+13. **junkyard:** Same for B:
     ```
     sudo cryptsetup open --test-passphrase /dev/disk/by-partlabel/junk-b
     ```
