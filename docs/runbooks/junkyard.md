@@ -26,7 +26,7 @@ shows the previous boot. The boot disk unlocks by itself (Tang on nuc + Clevis,
 `nbde.yml`, section 11). The data drives are installed and passed burn-in
 (SMART long test and a `badblocks` write + read pass, both clean, 2026-12; the second
 long test in 10d skipped on purpose). Next: LUKS2
-and the pool (section 9).
+(section 12), then the pool (section 9).
 
 **If Tang (nuc) or the TPM can't answer, the boot waits for the LUKS
 passphrase at junkyard's console** (monitor + keyboard). dnf-automatic never
@@ -45,6 +45,7 @@ reboots.
 9. [ZFS plan (data drives)](#9-zfs-plan-data-drives)
 10. [Data drives: install and burn-in](#10-data-drives-install-and-burn-in)
 11. [Network-bound unlock (Tang + Clevis)](#11-network-bound-unlock-tang--clevis)
+12. [Data drives: LUKS2](#12-data-drives-luks2)
 
 ---
 
@@ -586,8 +587,8 @@ confirms the repo and the host agree again).
 
 ## 9. ZFS plan (data drives)
 
-**Plan only.** Each part gets full numbered steps before it's done. Nothing
-touches the data drives until Richard says so.
+**Plan only.** Each part gets full numbered steps before it's done. LUKS2 on
+the data drives: section 12. The pool: steps to come.
 
 ### Decisions (2026-11-30)
 
@@ -826,7 +827,7 @@ How to read it:
 
 **Done when:** both second long tests read `Completed without error` and the
 `diff`s show no growth in reallocated, pending or uncorrectable sectors. Then
-the drives are ready for LUKS and the pool (steps to come).
+the drives are ready for LUKS (section 12) and the pool.
 
 ---
 
@@ -985,3 +986,167 @@ Other cases:
   on the same IP and port, then `labup nbde`. Until then, type the passphrase.
 - **Rotating Tang's keys:** not planned. It means `tangd-rotate-keys` on nuc,
   `clevis luks regen` on junkyard, then deleting the old (hidden) keys.
+
+---
+
+## 12. Data drives: LUKS2
+
+Why: section 9, "Encryption", and [`docs/junkyard-encryption.md`](../junkyard-encryption.md).
+**Destructive** for anything on the two data drives. Use the `<A>` and `<B>`
+paths from 10a step 12, never `/dev/sdX`, never the NVMe.
+
+What it makes, per drive:
+
+| | Drive A | Drive B |
+|---|---|---|
+| GPT partition (one, whole disk) | `junk-a` | `junk-b` |
+| Path used below | `/dev/disk/by-partlabel/junk-a` | `/dev/disk/by-partlabel/junk-b` |
+| Keyslot 0 | the data-disk passphrase | the same passphrase |
+| Keyslot 1 | `/etc/luks-keys/junk.key` | the same keyfile |
+| Opened as | `/dev/mapper/junk-a` | `/dev/mapper/junk-b` |
+
+- **A partition, not the whole disk:** a GPT table tells any tool or OS that
+  the disk is in use, and gives a name without the serial (`by-partlabel`).
+- **One new passphrase for both data drives**, not the boot disk's. It's the
+  fallback if the keyfile is lost (say, the boot disk dies): Vaultwarden and
+  paper. It isn't in the Ansible vault: nothing automated needs it.
+- **The keyfile** is 64 random bytes on the encrypted root, root-only. It only
+  exists on junkyard; anyone who can read it already has the unlocked box.
+- **No wipe pass:** `badblocks` already filled both drives with random data,
+  so used and unused space look the same.
+- **No header backups:** a damaged header loses one disk, and the mirror
+  rebuilds it from the other.
+- **`crypttab` uses the LUKS UUIDs** (public, like the other disk UUIDs),
+  never `by-id` paths: those contain the serials.
+
+Naming, for every data drive from now on:
+
+- **Names go in arrival order:** `junk-a`, `junk-b`, `junk-c`, ... After
+  `junk-z` comes `junk-aa`, the way the kernel goes from `sdz` to `sdaa`.
+- **A name identifies the disk, not its role.** No mirror pair or port in
+  it: `zpool status` already shows the pairs, and the partition name lives on
+  the disk, so it follows the disk to another port or controller.
+- **A name is never reused.** A replacement gets the next letter: replacing
+  with both disks connected (`zpool replace`) would otherwise put two
+  `junk-a` partitions on the system, and one `by-partlabel` link would point
+  at the wrong disk.
+- **Every name is on the drive's tray**, next to its serial, and recorded in
+  lab-private `docs/junkyard-drives.md` (name, serial, port, date added).
+
+Until `crypttab` exists (next, in Ansible), a reboot leaves both drives
+locked. That's harmless: open them again with 12d.
+
+### 12a. Passphrase
+
+1. **Vaultwarden:** Generate a passphrase (6 words or more) and save it as a
+   new item, "junkyard data disks (LUKS)".
+2. **Paper:** Write it down, kept with the boot disk's.
+
+### 12b. Partition and format
+
+1. **desk:** Log in:
+   ```
+   ssh junkyard
+   ```
+2. **junkyard:** Check no burn-in is still running. No output expected:
+   ```
+   pgrep -a badblocks
+   ```
+3. **junkyard:** Check both drives: two TOSHIBA drives of about 14.6T, no partitions under them, `FSTYPE` empty:
+   ```
+   lsblk -o NAME,SIZE,MODEL,FSTYPE,PARTLABEL <A> <B>
+   ```
+4. **junkyard:** Partition drive A: a GPT table and one partition named `junk-a`, from 1 MiB to the end:
+   ```
+   sudo parted -s <A> mklabel gpt mkpart junk-a 1MiB 100%
+   ```
+5. **junkyard:** Same for drive B:
+   ```
+   sudo parted -s <B> mklabel gpt mkpart junk-b 1MiB 100%
+   ```
+6. **junkyard:** Check each drive now has one partition, `junk-a` on A and `junk-b` on B:
+   ```
+   lsblk -o NAME,SIZE,PARTLABEL <A> <B>
+   ```
+7. **junkyard:** Format A's partition. Type `YES`, then paste the passphrase twice. `--sector-size 4096` encrypts in 4 KiB units, matching the drives' physical sectors and the pool's `ashift=12`; the rest are the defaults (AES-XTS, 512-bit key, argon2id):
+   ```
+   sudo cryptsetup luksFormat --type luks2 --sector-size 4096 --label junk-a /dev/disk/by-partlabel/junk-a
+   ```
+8. **junkyard:** Same for B:
+   ```
+   sudo cryptsetup luksFormat --type luks2 --sector-size 4096 --label junk-b /dev/disk/by-partlabel/junk-b
+   ```
+9. **junkyard:** Test the passphrase on A. No error means it's right:
+   ```
+   sudo cryptsetup open --test-passphrase /dev/disk/by-partlabel/junk-a
+   ```
+10. **junkyard:** Same for B:
+    ```
+    sudo cryptsetup open --test-passphrase /dev/disk/by-partlabel/junk-b
+    ```
+
+**Done when:** both partitions are LUKS2 and the passphrase opens both.
+
+### 12c. Keyfile
+
+1. **junkyard:** Make the folder, root-only:
+   ```
+   sudo install -d -m 0700 /etc/luks-keys
+   ```
+2. **junkyard:** Make the keyfile, root-only from the start:
+   ```
+   sudo sh -c 'umask 077 && head -c 64 /dev/urandom > /etc/luks-keys/junk.key'
+   ```
+3. **junkyard:** Check it: `-rw-------`, `root root`, `etc_t`, 64 bytes:
+   ```
+   sudo ls -lZ /etc/luks-keys
+   ```
+4. **junkyard:** Add the keyfile to A (asks for the passphrase):
+   ```
+   sudo cryptsetup luksAddKey /dev/disk/by-partlabel/junk-a /etc/luks-keys/junk.key
+   ```
+5. **junkyard:** Same for B:
+   ```
+   sudo cryptsetup luksAddKey /dev/disk/by-partlabel/junk-b /etc/luks-keys/junk.key
+   ```
+6. **junkyard:** Check A: `Label: junk-a`, keyslots `0` and `1`, and `sector: 4096 [bytes]` under `Data segments`. Note the `UUID:` line for `crypttab`:
+   ```
+   sudo cryptsetup luksDump /dev/disk/by-partlabel/junk-a
+   ```
+7. **junkyard:** Same for B (`Label: junk-b`):
+   ```
+   sudo cryptsetup luksDump /dev/disk/by-partlabel/junk-b
+   ```
+
+**Done when:** both drives show keyslots 0 and 1.
+
+### 12d. Open with the keyfile
+
+1. **junkyard:** Open A with the keyfile (no prompt):
+   ```
+   sudo cryptsetup open --key-file /etc/luks-keys/junk.key /dev/disk/by-partlabel/junk-a junk-a
+   ```
+2. **junkyard:** Same for B:
+   ```
+   sudo cryptsetup open --key-file /etc/luks-keys/junk.key /dev/disk/by-partlabel/junk-b junk-b
+   ```
+3. **junkyard:** Check: under each drive, a partition, and under that a `crypt` device, `junk-a` and `junk-b`:
+   ```
+   lsblk -o NAME,SIZE,TYPE,FSTYPE,PARTLABEL <A> <B>
+   ```
+
+**Done when:** `/dev/mapper/junk-a` and `/dev/mapper/junk-b` exist, opened
+with the keyfile.
+
+### 12e. Label and record
+
+1. **junkyard:** Show each drive's name next to its serial:
+   ```
+   lsblk -o NAME,SERIAL,PARTLABEL <A> <B>
+   ```
+2. **junkyard (hardware):** Label each drive's tray with its name (`junk-a`, `junk-b`), next to the serial label.
+3. **desk:** Record both drives in lab-private `docs/junkyard-drives.md`: name, serial, SATA port, date added.
+
+**Done when:** both trays carry their names and the record is committed in
+lab-private. Next: `crypttab` in the play and a reboot test, then the
+pool on the two `/dev/mapper` devices (steps to come).
