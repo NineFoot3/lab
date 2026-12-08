@@ -11,7 +11,8 @@ Placeholders: `<domain>`, `<junkyard-ip>` and `<nuc-ip>` stand for `private_doma
 History: first installed with Debian 13 (Phase 1 deployed 2026-11-26),
 reinstalled with RHEL 10 on 2026-11-30 before any data was on it, and
 reinstalled again on 2026-12-01 to encrypt the boot disk (LUKS2). The Debian
-version of the play and this runbook are in git history.
+version of the play and this runbook are in the repo's old history, which is
+archived privately (see PRIVACY.md).
 
 Config is in `ansible/playbooks/junkyard.yml`. This file records what was done
 **by hand**, plus the procedures. Every step names the machine first. Run them
