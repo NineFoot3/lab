@@ -3,11 +3,19 @@
 My homelab's Docker containers and host config (systemd units, Borg, CIFS mounts, alerts,
 disk encryption), managed with Ansible.
 
-**AI is used in this repo.** I work on it with Claude Opus, which helps
-write, test and review changes. I review everything before it's committed and deploy it myself.
+The main copy of this repo lives on my self-hosted Forgejo, where Renovate and CI run.
+This is a mirror of its `main` branch: issues and pull requests here aren't read.
 
-The main copy lives on my self-hosted Forgejo, where Renovate and CI run. This is a mirror of
-its `main` branch: issues and pull requests here aren't read.
+## AI is used in this repo
+
+I work on this repo with `Claude Opus` assisting me.
+
+- I review, edit, test, and finalize everything before it's committed
+- The AI helps write, test and review changes
+- No commit is made without human review and approval
+- Nothing in this repo is "*vibe coded*". I understand every line of code in this repo
+- The AI is a tool, and nothing more
+
 
 ## Deploy
 
