@@ -8,7 +8,7 @@
     - name: webdav
       community.docker.docker_container:
         name: webdav
-        image: ghcr.io/hacdias/webdav:v5.18.0
+        image: ghcr.io/hacdias/webdav:v5.18.1
         hostname: webdav
         user: "1000:1000"
         ports:
