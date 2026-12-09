@@ -640,6 +640,12 @@ days, both drives at once).
   - Before qBittorrent's downloads move to junkyard: Settings → Advanced → Disk IO type **POSIX-compliant** (by hand, in its web UI). qBittorrent 5's default memory-maps files, which does badly on any network share.
   - Samba on junkyard: only for the macbook, later, no rush.
   - The NAS-ownership rule in lab's CLAUDE.md gets rewritten when the first host moves.
+  - The share health check (`files/shares/`, deployed by `shares.yml`) gets adapted, not dropped:
+    - **Recovery** (force-unmount and remount) is mostly not needed: a `hard` mount stays in place through an outage and carries on when junkyard answers again. It stays as a rare fallback.
+    - **Alerts** matter more: with `hard`, programs wait silently instead of erroring, so the Pushover "waiting on NAS" and "recovered" messages are how an outage gets noticed.
+    - **The probe must never hang:** test 2049/tcp on junkyard first (as `nas_up` does with 445 today), and touch the mount only with `timeout -s KILL` (a process stuck on a hard mount ignores the plain `timeout` signal).
+    - **Container restarts** after a replaced mount stay. An outage no longer replaces the mount, but automount's idle unmount can; decide `x-systemd.idle-timeout` for hosts whose containers use the share.
+    - **Two servers during the move:** the scripts assume one `NAS_IP` and `NAS_PORT` and a fixed `MOUNTS` list. Each mount gets its own server and port, set in `/etc/shares-recovery.conf` (the access plan already moves `MOUNTS` there).
 - firewalld: 2049/tcp only from the hosts with exports. 445/tcp for the macbook, when Samba comes.
 
 ### Borg: moving the repos from landfill (recommendation)
