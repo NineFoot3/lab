@@ -16,7 +16,7 @@
 # The plays refuse to run from 04:00 to 05:59.
 #
 # Re-binding after a BIOS update or a TPM clear, and the unlock tests:
-# docs/runbooks/junkyard.md, section 11.
+# docs/junkyard/runbook.md, section 6 (and U2 for re-binding).
 # Needs vault_junkyard_luks_passphrase (junkyard's vault in lab-private).
 
 - name: Tang server (nuc)
@@ -245,7 +245,7 @@
     - name: Refuse a stale binding
       ansible.builtin.assert:
         that: "'sss' not in nbde_bindings.stdout or nbde_tang_url in nbde_bindings.stdout"
-        fail_msg: "{{ nbde_luks_device }} has an sss binding that doesn't name {{ nbde_tang_url }}. See runbook section 11 (re-binding)."
+        fail_msg: "{{ nbde_luks_device }} has an sss binding that doesn't name {{ nbde_tang_url }}. See the junkyard runbook, U2 (re-binding)."
 
     # Adds a keyslot with a random key, sealed by Tang + TPM. The passphrase
     # goes in on stdin, with no newline (it would become part of it).

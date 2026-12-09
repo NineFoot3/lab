@@ -10,7 +10,7 @@
 #
 #   labup junkyard --check --diff
 #   labup junkyard
-# Lifting the kernel hold: only by following docs/runbooks/junkyard.md
+# Lifting the kernel hold: only by following docs/junkyard/runbook.md
 # ("Lifting the kernel hold"). Its dnf preview is the dry run; --check can't
 # be used with this tag (it skips the upgrade, so the new kernel isn't there):
 #   labup junkyard --tags zfs_upgrade
@@ -25,9 +25,9 @@
 #   - The installer's choices (partitions, VG, user): see the runbook.
 #   - Installing zfs-release and zfs: by hand, with the key fingerprint check
 #     (runbook). This play only checks they're there.
-#   - The data drives' LUKS2 setup and keyfile: by hand (runbook section 12).
+#   - The data drives' LUKS2 setup and keyfile: by hand (runbook section 8).
 #     This play only checks the keyfile and writes the crypttab lines.
-#   - The ZFS pool: by hand (runbook). Its datasets are here (section 14).
+#   - The ZFS pool: by hand (runbook). Its datasets are here (section 10).
 #   - Unlocking the boot disk (Tang on nuc + Clevis): nbde.yml.
 #   - etckeeper (etckeeper.yml) and the motd (motd.yml).
 #   - The persistent journal (journal.yml).
@@ -99,12 +99,12 @@
 
     # Grown online (lvextend + xfs_growfs). Sizes are GiB. shrink: false in
     # the task: a smaller size here is ignored, never applied (XFS can't
-    # shrink). home is 50 GiB from the installer (runbook section 3).
+    # shrink). home is 50 GiB from the installer (runbook section 2).
     junkyard_vg: rhel_junkyard
     junkyard_lvs:
       - { lv: home, size: 50g }
 
-    # Data drives (runbook section 12): LUKS2 on one GPT partition each,
+    # Data drives (runbook section 8): LUKS2 on one GPT partition each,
     # opened at boot with a keyfile on the encrypted root. By the LUKS UUID
     # (cryptsetup luksUUID), never a by-id path: those contain the serials.
     # Names follow the runbook's rules (arrival order, never reused).
@@ -113,8 +113,8 @@
       - { name: junk-a, uuid: 5217e9aa-1645-405f-95c0-33496507d48f }
       - { name: junk-b, uuid: 7e4c068f-c3a4-4e11-a3ca-3c103d40b277 }
 
-    # The pool's datasets (runbook section 9, "Dataset list"; created in
-    # section 14). Each mounts at /junk/<name>. props: ZFS properties set on
+    # The pool's datasets (docs/junkyard/design.md, "Datasets"; created in
+    # runbook section 10). Each mounts at /junk/<name>. props: ZFS properties set on
     # that dataset only. owner/mode: its top folder. NFS squashes every write
     # to 1000:1000, so shared datasets belong to 1000; backups/<host> stays
     # root-only until Borg moves (its owner is decided then). snapshots: the
@@ -447,7 +447,7 @@
           [ "$(uname -r)" = "$expected" ] || problems+="Booted $(uname -r), expected $expected."$'\n'
           modprobe zfs 2>/dev/null || problems+="The zfs module won't load."$'\n'
           if [ -n "$problems" ]; then
-              printf '%sRunbook section 8.\n' "$problems" \
+              printf '%sRunbook U1.\n' "$problems" \
                   | /usr/local/bin/pushover -a junkyard -p 1 -t "junkyard boot check failed"
               exit 1
           fi
@@ -626,7 +626,7 @@
     # ---------- Storage ----------
     # The data drives open at boot (systemd-cryptsetup, from crypttab) before
     # the pool import: zfs-import-cache.service runs After=cryptsetup.target.
-    # The keyfile is made by hand (runbook 12c) and never leaves junkyard;
+    # The keyfile is made by hand (runbook 8c) and never leaves junkyard;
     # the play only checks it's there and keeps it root-only.
     # No nofail: it would drop the ordering before cryptsetup.target, and the
     # import could race the unlock. A missing drive should cost the default
@@ -638,12 +638,12 @@
         path: "{{ junkyard_luks_keyfile }}"
       register: junkyard_keyfile
 
-    - name: Refuse to continue without the keyfile (runbook 12c)
+    - name: Refuse to continue without the keyfile (runbook 8c)
       ansible.builtin.assert:
         that: junkyard_keyfile.stat.exists
         fail_msg: >-
           {{ junkyard_luks_keyfile }} is missing. On a reinstall, make a new
-          one and add it to each data drive with the passphrase (runbook 12c).
+          one and add it to each data drive with the passphrase (runbook 8c).
         quiet: true
 
     - name: Keyfile folder and keyfile root-only
@@ -677,7 +677,7 @@
     # the hardware watchdog resets the box after 10 minutes. zfs-dracut adds
     # a hook to dracut's last step, after root is unmounted: zpool export -aF.
     # -F lets go of the drives without writing anything (no label change, no
-    # cache file change), so the next boot imports as usual. Runbook 13d.
+    # cache file change), so the next boot imports as usual. Runbook 9c.
     #
     # The rest of zfs-dracut is for ZFS on root and does nothing here, except
     # the two import services it puts into the initramfs. The drives are
@@ -770,7 +770,7 @@
       tags: [zfs_upgrade]
 
     # ---------- Datasets ----------
-    # The pool itself is made by hand (runbook 13); its datasets are here.
+    # The pool itself is made by hand (runbook 9); its datasets are here.
     # setuid and devices off on the pool root, inherited by every dataset:
     # nothing on a data share should run as another user or be a device node.
     - name: Pool root properties (inherited)

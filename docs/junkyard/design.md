@@ -1,0 +1,351 @@
+# junkyard design
+
+What was decided for junkyard, and why. The steps are in the
+[runbook](runbook.md); the disk encryption has its own page,
+[encryption.md](encryption.md). Dates mark when a decision was made.
+
+## Hardware
+
+| Part | Model | Notes |
+|---|---|---|
+| CPU | Intel i3-14100 | Stock (boxed) cooler. BIOS set to Boxed Cooler (runbook section 1) |
+| Board | MSI PRO B760-P WIFI DDR4 | |
+| RAM | 32 GB DDR4-3200, 2 sticks | Non-ECC. Memtest86+ ~20 passes clean |
+| Boot | Samsung 970 PRO 512 GB (NVMe) | |
+| Data | 2x Toshiba MG08ACA16TE 16 TB (refurbished) | SATA5 and SATA6. A ZFS mirror on LUKS2 |
+| Case | Fractal Define 7 XL | Room for more mirror pairs |
+| TPM | Intel PTT (firmware TPM 2.0) | One of the two Clevis pins for the boot disk (see Encryption) |
+
+BIOS version: 1.I0 (2026-07-28)
+
+More SATA later: an ASM1166 card (AHCI, in-kernel driver). **Not** an LSI
+9211-8i: RHEL dropped SAS2008 support. Which onboard ports to use, and why
+SATA8 goes last: runbook 7a step 1.
+
+## Boot disk
+
+Samsung 970 PRO, `nvme0n1`, as the installer made it (runbook section 2):
+
+| Partition | Size | Use |
+|---|---|---|
+| `nvme0n1p1` | 600 MiB | ESP, `/boot/efi` (vfat) |
+| `nvme0n1p2` | 2 GiB | `/boot` (xfs, not encrypted) |
+| `nvme0n1p3` | rest (474.4 GiB) | LUKS2, opened as `luks-<uuid>`; the LVM PV for VG `rhel_junkyard` |
+
+| LV | Size | Mount | FS |
+|---|---|---|---|
+| `root` | 70 GiB | `/` | xfs |
+| `swap` | 15.6 GiB | swap | |
+| `home` | 50 GiB | `/home` | xfs |
+| (free) | about 339 GiB | | |
+
+- The free space is for growing LVs and LVM practice. XFS **grows online**
+  (`lvextend -r`, seconds, no unmount) but **can never shrink**. LVs grow by
+  changing `junkyard_lvs` in the play, never by hand.
+- The play mounts `/tmp` as tmpfs (4 GiB, `nodev,nosuid,noexec`) and `/home`
+  with `nodev,nosuid`.
+- **Never rename a mounted LV that fstab names.** systemd binds the mount to
+  the device name: the rename unmounts it and ends every session using it.
+  ([history](history.md), 2026-12-01.)
+- An LV can only be created if the VG has free extents (`vgs`, column `VFree`).
+
+## ZFS on RHEL
+
+Decided 2026-11-30.
+
+- OpenZFS's kABI-tracking kmod from the `zfs-kmod` repo, no DKMS.
+- Secure Boot off: the kmod is unsigned, and signing it ourselves (MOK) was
+  decided against. Why: [encryption.md](encryption.md#why-secure-boot-is-off).
+- The boot disk is XFS, not ZFS: if ZFS ever fails to load, the box still
+  boots and SSH still works; only the pool is missing.
+
+**The kernel + ZFS hold.** The OpenZFS kmod is built for one RHEL minor
+release's kernel ABI. The `zfs-kmod` repo URL (`epel/10/`) always serves the
+newest minor OpenZFS supports, and RHEL ships kernels for the newest RHEL
+minor. Between the two dates they don't match, and a kernel the kmod doesn't
+support boots without ZFS. So the kernel and every ZFS package are excluded in
+`dnf.conf` and only move together, on purpose, with the lift (runbook U1). Everything
+else keeps updating normally (`sudo dnf update` is always safe).
+
+**The cost:** RHEL stops shipping kernels for the old minor when the new one
+comes out. Until OpenZFS publishes kmods for it (usually weeks), junkyard runs
+a kernel without new security fixes. Lift the hold soon after it's possible.
+
+**Never** run `zpool upgrade` right after a lift. New feature flags stop the
+older module from importing the pool, which rules out rolling back. Wait a few
+weeks.
+
+`zfs-kmod-watch.timer` checks every Monday and sends a Pushover while a lift
+is possible.
+
+## Encryption
+
+**LUKS2 on every disk** (revised 2026-12-01). For a reader, with a table of
+what it protects against: [encryption.md](encryption.md). The details:
+
+- **Boot disk:** LUKS2 from the installer. Unlocked at boot by **Clevis** with
+  an `sss` policy at threshold 2: **Tang on nuc AND the TPM2** (PCR 7). The
+  passphrase stays as the fallback keyslot (Vaultwarden, paper, and
+  `vault_junkyard_luks_passphrase` in junkyard's vault in lab-private, which
+  the bind task needs).
+- **Tang on nuc:** the Debian `tang` package (the `nbde_server` system role
+  is RHEL-family only), socket-activated on **7500/tcp** (Caddy has 80), open
+  to junkyard only. Keys in `/srv/tang` through a systemd drop-in, so nuc's
+  Borg backs them up (it covers `/srv`, not `/var/lib/tang`).
+- **Clevis on junkyard:** `clevis luks bind` in a task (the `nbde_client`
+  role isn't used: it's built around Tang-only bindings), skipped if
+  `clevis luks list` already shows the binding. The binding is pinned to
+  Tang's signing-key thumbprint, read on nuc in the same run. The Tang URL
+  uses nuc's IP, not its name. All in `nbde.yml`.
+- **The initramfs network:** `clevis-dracut`, and `rd.neednet=1` plus a
+  static `ip=` built into every initramfs (dracut `kernel_cmdline`), not
+  DHCP. The running system keeps that network profile for the boot, so `ip=`
+  carries the DNS server too. If junkyard's IP ever changes, change it in
+  `nbde.yml` as well as on the UDM.
+- **Data disks:** LUKS2 on each, unlocked from `/etc/crypttab` with a keyfile
+  on the encrypted root. Each disk also has a passphrase keyslot as the
+  fallback. ZFS sits on the `/dev/mapper` devices.
+  - **A partition, not the whole disk:** a GPT table tells any tool or OS
+    that the disk is in use, and gives a name without the serial
+    (`by-partlabel`).
+  - **One passphrase for all data drives**, not the boot disk's. It's the
+    fallback if the keyfile is lost (say, the boot disk dies): Vaultwarden and
+    paper. It isn't in the Ansible vault: nothing automated needs it.
+  - **The keyfile** is 64 random bytes in `/etc/luks-keys/`, root-only. It
+    only exists on junkyard; anyone who can read it already has the unlocked
+    box. The play checks it, never creates it, and checks it's not in the
+    initramfs.
+  - **No wipe pass:** `badblocks` already filled the drives with random data,
+    so used and unused space look the same.
+  - **No header backups:** a damaged header loses one disk, and the mirror
+    rebuilds it from the other.
+  - **`crypttab` uses the LUKS UUIDs** (public, like the other disk UUIDs),
+    never `by-id` paths: those contain the serials.
+  - **ZFS native encryption was dropped:** it leaves dataset and snapshot
+    names and sizes readable, its encrypted send/receive has had bugs, and its
+    one advantage (raw encrypted sends offsite) isn't used, since Borg is the
+    backup.
+- **Re-binding** after a BIOS update, a CMOS reset or a TPM clear (PCR 7
+  changes): runbook U2.
+
+### Boot time
+
+How long the unlock takes depends on the network being ready fast. The
+measurements: [history](history.md), 2026-12-02.
+
+- **No DHCP:** the lease took 65 s in the initramfs, so `nbde.yml` sets a
+  static `ip=`.
+- **Switch port:** the link came up at 4 s, but Clevis only reached Tang at
+  39 s. That is spanning tree (STP): on a normal ("Infrastructure") port, the
+  switch listens and learns for about 30 s after every link-up before it
+  forwards anything, so it can catch a loop if another switch is plugged in.
+  An **Edge** port forwards at once, and still falls back to the full check
+  if it ever sees another switch on it. With Edge, Clevis reached Tang
+  1.5 s after link-up.
+- The NIC driver brings the link up fresh on every boot, so the 30 s hit
+  every boot.
+- Only set Edge on a port with one end device. Never on a port to another
+  switch or an access point.
+- If junkyard moves to another switch port, set that port to Edge, or the
+  boot goes back to about 40 s. To check: `journalctl -b -o short-monotonic | grep -E 'enp2s0: Link is Up|Unlocked'`
+  shows both times; they should be a couple of seconds apart.
+
+### Drive names
+
+For every data drive:
+
+- **Names go in arrival order:** `junk-a`, `junk-b`, `junk-c`, ... After
+  `junk-z` comes `junk-aa`, the way the kernel goes from `sdz` to `sdaa`.
+- **A name identifies the disk, not its role.** No mirror pair or port in
+  it: `zpool status` already shows the pairs, and the partition name lives on
+  the disk, so it follows the disk to another port or controller.
+- **A name is never reused.** A replacement gets the next letter: replacing
+  with both disks connected (`zpool replace`) would otherwise put two
+  `junk-a` partitions on the system, and one `by-partlabel` link would point
+  at the wrong disk.
+- **Every name is on the drive's tray**, next to its serial, and recorded in
+  lab-private `docs/junkyard-drives.md` (name, serial, port, date added).
+
+## Burn-in
+
+Decided 2026-12-01: SMART long test, one random-pattern `badblocks` write +
+read pass, SMART long test again. About 4 days, both drives at once, inside
+the seller's return window. Steps: runbook section 7.
+
+## Pool
+
+`junk`: a mirror of the two 16 TB drives, on their LUKS2 devices
+(`/dev/mapper/junk-a`, `/dev/mapper/junk-b`). Growing later: two more drives
+through runbook section 8 (the next names), then
+`zpool add junk mirror /dev/mapper/<name3> /dev/mapper/<name4>`.
+
+| Option | Where | Why |
+|---|---|---|
+| `ashift=12` | pool | 4 KiB blocks, the drives' physical sector size. **Fixed for good** per vdev |
+| `autoexpand=on` | pool | Grows when both drives of a mirror are replaced with bigger ones |
+| `compression=lz4` | every dataset (inherited) | Cheap, skips data that doesn't compress |
+| `atime=off` | inherited | No write on every read |
+| `xattr=sa` | inherited | Extended attributes in the file's own metadata; SELinux labels are xattrs |
+| `acltype=posixacl` | inherited | POSIX ACLs, for NFS and Samba |
+| `dnodesize=auto` | inherited | Room for those attributes, used with `xattr=sa` |
+| `normalization=formD` | inherited | Unicode names as macOS sends them over SMB. **Only settable at creation**; turns on `utf8only` too |
+| `canmount=off` | pool root only | Nothing lives in the pool root, only in datasets under `/junk` |
+
+The pool records the hostid (`junkyard_hostid` in the play, `73b8a4fa`): a
+different one on import means `zpool import -f`.
+
+**Releasing the pool at shutdown.** ZFS has to let go of `junk-a` and
+`junk-b` before LUKS can close them. Nothing tells it to: a normal shutdown
+never exports a pool, because an export also removes it from
+`/etc/zfs/zpool.cache`, and the next boot wouldn't import it. Without help,
+the close fails with "Device or resource busy" and dracut retries until the
+hardware watchdog resets the box (10 minutes; [history](history.md),
+2026-12-08). OpenZFS's `zfs-dracut` adds one step to dracut's last stage,
+after root is unmounted: `zpool export -aF`. The `-F` lets go of the drives
+without writing anything: the disks and the cache file stay as they are, so
+the next boot imports as usual.
+
+The rest of `zfs-dracut` is for ZFS on root and does nothing here, except
+that it puts the two pool-import services into the initramfs. The drives are
+still locked there, so a drop-in skips them inside it (`/etc/initrd-release`
+only exists in the initramfs); after the switch to the real root they run as
+before. It's pinned to the installed `zfs` version (the hold hides it from
+dnf otherwise), and a hold lift upgrades it with the rest.
+
+## Datasets
+
+Decided 2026-12-09. A dataset is where a property changes: snapshots, which
+hosts it's exported to, `recordsize`, the SELinux label. Every dataset draws
+on the whole pool (no fixed sizes), so splitting costs no space. Moving files
+**between** datasets is a copy and a delete, not a rename, so the boundaries
+are set before the copy from landfill. Mountpoints are `/junk/<name>`.
+
+| Dataset | Holds (from landfill) | Snapshots | Exported to |
+|---|---|---|---|
+| `junk/media` | `Storage/media/`: movies, TV, anime, YouTube, audiobooks, podcasts. `recordsize=1M` | none | techtop, deck (NFS) |
+| `junk/bittorrent` | `Storage/qbittorrent/` | none | techtop (NFS) |
+| `junk/games` | Emulation: ROMs, the front end's media, saves and save states (from Syncthing's `emulation` folder) | `desk-like` | desk (NFS) |
+| `junk/tdarr` | Tdarr's `/temp` (today `media/tdarr_workshop`), **only if it stays on the NAS** | none | deck (NFS) |
+| `junk/kiwix` | `Storage/kiwix/` | none | nuc (NFS) |
+| `junk/storage` | `archive_work_through`, `os store`, `software store` | `desk-like` | nothing yet (macbook over Samba, later) |
+| `junk/syncthing` | `universal/syncthing/` (minus `emulation`) | `desk-like` | nuc (NFS) |
+| `junk/backups/<host>` | Each host's Borg repo, plus pi4's `certs/` and techtop's `audiobookshelf_metadata/` | `backups` | nothing: Borg over SSH |
+| `junk/homeassistant` | HA's backup tarballs | `backups` | HA (NFS, from HAOS's network storage) |
+
+Why:
+
+- **media without snapshots:** Tdarr rewrites large files all the time, and
+  snapshots would keep every pre-transcode original for weeks. Media can be
+  fetched again. `recordsize=1M` suits large files read start to end.
+- **bittorrent apart from media:** qBittorrent writes in small random pieces,
+  so it keeps the default `recordsize`; snapshots would hold deleted partial
+  files. The *arr containers mount `/downloads` and the media folders as
+  separate bind mounts, so imports are already copies (no hardlinks across
+  mounts): the split changes nothing for them. The paths each container sees
+  stay the same.
+- **games on its own:** only desk uses it (the emulation front end), so only
+  desk gets the export. The saves need snapshots, which media doesn't have.
+  ROMs and scraped images rarely change, so the snapshots stay small. The saves
+  leave Syncthing: only desk ever used that folder.
+- **homeassistant on the `backups` template:** it holds nightly tarballs, not
+  live data.
+
+What the play sets (runbook section 10):
+
+| Part | What the play does |
+|---|---|
+| Pool root | `setuid=off`, `devices=off`, inherited by every dataset: nothing on a data share should run as another user or act as a device |
+| Datasets | `junk/<name>`, mounted at `/junk/<name>`; `recordsize=1M` on `media` only |
+| Mounted check | Stops the play if a dataset isn't mounted, so the next tasks can't write into `/junk` on the root disk instead |
+| SELinux | `/junk(/.*)?` labeled `public_content_rw_t`, the type for files that sharing services read and write. Left alone, `/junk` would be `etc_runtime_t` and each dataset `default_t` |
+| Top folders | Owned by 1000:1000, mode 0755 (NFS squashes every write to 1000). `backups/<host>`: root, 0700, until Borg moves (the owner is decided then) |
+| Relabel | `restorecon -R /junk`, only when the rule or a dataset is new |
+
+Removing a dataset from the play's list never destroys it; that's only by hand.
+
+## Snapshots
+
+sanoid, installed from a pinned upstream tag (it isn't packaged in EPEL 10 or
+Fedora). Templates per dataset:
+
+| Template | Hourly | Daily | Weekly | Monthly | For |
+|---|---|---|---|---|---|
+| `desk-like` | 24 | 7 | 4 | 0 | storage, syncthing, games (same as desk's `/home` in Snapper) |
+| `backups` | 0 | 7 | 4 | 0 | Borg repos and HA's backup tarballs (they change once a night) |
+| none | | | | | media, bittorrent, tdarr, kiwix (see the dataset list) |
+
+## File sharing
+
+Decided 2026-12-08: **NFS v4.2** for the Linux hosts, not SMB. landfill stays
+on SMB, unchanged; clients mount both during the move, one folder at a time.
+
+- Why: NFS passes the real uid through, so ownership is Linux's own. Over SMB the server only sees an account, so every client mount has to fake the owner (`uid=1000,gid=1000` in `shares.yml`) and every file on landfill belongs to one Synology account. NFSv4 also has locking built into the protocol (leases, so a dead client's locks expire), not SMB's oplocks (which landfill has turned off) or NFSv3's separate `lockd`.
+- The weak spot: NFS believes the uid the client claims. So each dataset is exported only to the hosts that use it (by IP), with `all_squash,anonuid=1000,anongid=1000`: every write, root's included, lands as 1000:1000. The same "everything is 1000" rule as today, enforced by the server.
+- NFSv4 only: 2049/tcp, no rpcbind and no v3. Clients use `hard` mounts (they wait out a junkyard restart instead of erroring). `shares.yml` gets NFS lines next to the CIFS ones.
+- **Never a database on a share**, NFS or SMB: SQLite needs local locks and shared memory. App data stays in `/srv/containers` on each host, as today.
+- Plain on the LAN, no Kerberos or TLS, the same as SMB to landfill today. Revisit if junkyard ever serves anything beyond the LAN and WireGuard.
+- Per-host isolation from the NAS access plan (`docs/nas-access-plan.md` in lab-private) comes from the per-IP exports and from Borg over SSH (below), not from SMB accounts.
+- Before qBittorrent's downloads move to junkyard: Settings → Advanced → Disk IO type **POSIX-compliant** (by hand, in its web UI). qBittorrent 5's default memory-maps files, which does badly on any network share.
+- Samba on junkyard: only for the macbook, later, no rush.
+- The NAS-ownership rule in lab's CLAUDE.md gets rewritten when the first host moves.
+- The share health check (`files/shares/`, deployed by `shares.yml`) gets adapted, not dropped:
+  - **Recovery** (force-unmount and remount) is mostly not needed: a `hard` mount stays in place through an outage and carries on when junkyard answers again. It stays as a rare fallback.
+  - **Alerts** matter more: with `hard`, programs wait silently instead of erroring, so the Pushover "waiting on NAS" and "recovered" messages are how an outage gets noticed.
+  - **The probe must never hang:** test 2049/tcp on junkyard first (as `nas_up` does with 445 today), and touch the mount only with `timeout -s KILL` (a process stuck on a hard mount ignores the plain `timeout` signal).
+  - **Container restarts** after a replaced mount stay. An outage no longer replaces the mount, but automount's idle unmount can; decide `x-systemd.idle-timeout` for hosts whose containers use the share.
+  - **Two servers during the move:** the scripts assume one `NAS_IP` and `NAS_PORT` and a fixed `MOUNTS` list. Each mount gets its own server and port, set in `/etc/shares-recovery.conf` (the access plan already moves `MOUNTS` there).
+- firewalld: 2049/tcp only from the hosts with exports. 445/tcp for the macbook, when Samba comes.
+
+## Alerts and checks
+
+- **Pushover:** an app "Junkyard Dawg", `vault_pushover_token_junkyard` in
+  junkyard's vault (lab-private), sent with `pushover -a junkyard`. Used by
+  ZED, smartd, the boot check, the hold watcher and dnf-automatic failures.
+- **Scrub:** OpenZFS's `zfs-scrub-monthly@junk.timer`, with a drop-in moving
+  it to the 1st of the month at 10:00, clear of 04:00 to 05:59.
+- **ZED:** a `zed.rc` template. `ZED_EMAIL_PROG` points at
+  `/usr/local/bin/pushover` (`-a junkyard`), so the token stays in
+  `/etc/pushover.conf`. `ZED_NOTIFY_VERBOSE=1`, so scrub results are reported
+  too.
+- **smartd:** `smartd.conf` with daily short tests and monthly long tests
+  (about a day each on 16 TB, the two disks on different days, not during the
+  scrub), plus an `-M exec` Pushover hook. smartd runs confined
+  (`fsdaemon_t`), so expect SELinux denials for the hook: test it, then ship
+  a small reviewed policy module.
+- **The boot check** (today: the pinned kernel, `zfs` loads) also checks the
+  pool imported.
+
+## Borg
+
+Recommendation for moving the Borg repos from landfill:
+
+- Clients back up to a `borg` user on junkyard over SSH, not CIFS.
+- Each host gets its own key, restricted with `command="borg serve --restrict-to-repository /junk/backups/<host>/borg",restrict`.
+- junkyard snapshots the backup datasets (ZFS) where clients can't reach the snapshots. A compromised host can wreck its live repo but not yesterday's snapshot. That replaces Hyper Backup's protection.
+- No append-only mode: pruning would then need every passphrase on junkyard.
+- Migration, one host at a time (pi4 first):
+  1. Copy the repo from landfill.
+  2. Make `REPO` per host in `borg.yml`.
+  3. One run with `BORG_RELOCATED_REPO_ACCESS_IS_OK=yes`. The script sets `no`, which blocks the first access after a move.
+  4. Keep landfill's copy read-only for a few weeks.
+- Versions: EPEL 10 has borgbackup 1.4.5; check what deck (CachyOS) has.
+- Inventory: junkyard joins `borg_hosts` then (pushover, borg schedule, and an entry kept out of `shares_hosts`).
+
+## Moving data from landfill
+
+- `Storage`: 5.3 TB, about 15 h at gigabit. One folder at a time; clients
+  mount both NASes during the move.
+- Home Assistant's backups (to `junk/homeassistant` over NFS) and the
+  macbook's Finder mounts.
+- Syncthing's folders to `junk/syncthing`, and the `emulation` folder to
+  `junk/games`.
+- `junk/tdarr`: Tdarr's `/temp` may move to local storage instead (lab to-do:
+  look at how the flows use it first). Not created until that's settled.
+
+## Backing up junkyard itself
+
+Plan, 2026-12-06: build the framework first, then move data from landfill to
+junkyard bit by bit. Once landfill is no longer used, pull both its drives,
+e-waste the failing one, put the other into junkyard, give it a full burn-in
+(runbook section 7), and only then make it the offline backup. Until then,
+landfill still holds the data.

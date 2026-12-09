@@ -1,0 +1,1329 @@
+# junkyard runbook
+
+Steps for building junkyard and keeping it running: what to type, and what to
+expect. Why things are the way they are: [design.md](design.md). What happened
+along the way: [history.md](history.md). Placeholders such as `<domain>`:
+[README.md](README.md).
+
+Every step names the machine first. Run them in order, one at a time.
+
+**If Tang (nuc) or the TPM can't answer, the boot waits for the LUKS
+passphrase at junkyard's console** (monitor + keyboard). dnf-automatic never
+reboots.
+
+## Status
+
+**Done**
+
+- 1 to 5, the base system: 2026-12-01.
+- 6, network-bound unlock: 2026-12-02. Its Tang-down test (6c) hasn't been run.
+- 7, burn-in: 2026-12 (7d skipped: 7b and 7c were clean).
+- 8, LUKS2 on the data drives: 2026-12-08.
+- 9, the pool: 2026-12-08.
+- 10, datasets: 2026-12-09.
+
+**Next.** Not written yet: each gets its steps when it's next.
+
+- 11, snapshots (sanoid).
+- 12, NFS exports.
+- 13, scrub, ZED and smartd alerts, and the boot check covering the pool.
+- 14, the Borg target.
+- 15, moving data from landfill.
+- Later: Samba for the macbook; [backing up junkyard itself](design.md#backing-up-junkyard-itself).
+
+**Tests not run yet**
+
+- 6c, Tang down at boot.
+- kdump with the encrypted root. No steps yet: crash it on purpose
+  (`echo c > /proc/sysrq-trigger`), then check a dump lands in `/var/crash`
+  and the box reboots by itself.
+
+**Known gaps**
+
+- **A rebuild stops at section 4.** The play refuses to run without the
+  data-drive keyfile, which only exists after section 8. Not solved yet. On a
+  rebuild where the data drives survive, the keyfile is gone with the old boot
+  disk: open the drives with their passphrase and make a new one (8c), before
+  the play.
+- No steps yet for adding a mirror pair or replacing a failed drive.
+
+**Watch for**
+
+- A slow unlock (2026-12-09, [history](history.md#2026-12-09-slow-unlock)). If
+  the boot disk takes minutes to unlock again: on nuc, run
+  `sudo tcpdump -ni any port 7500` during the reboot. It shows whether
+  Clevis's request reaches nuc at all.
+
+## Contents
+
+Part 1, build:
+
+1. [BIOS settings](#1-bios-settings)
+2. [RHEL install](#2-rhel-install)
+3. [OpenZFS install](#3-openzfs-install)
+4. [Ansible run](#4-ansible-run)
+5. [Verify](#5-verify)
+6. [Network-bound unlock (Tang + Clevis)](#6-network-bound-unlock-tang--clevis)
+7. [Data drives: install and burn-in](#7-data-drives-install-and-burn-in)
+8. [Data drives: LUKS2](#8-data-drives-luks2)
+9. [The pool](#9-the-pool)
+10. [Datasets](#10-datasets)
+11. [Snapshots](#11-snapshots) (not written)
+12. [NFS exports](#12-nfs-exports) (not written)
+13. [Scrub and alerts](#13-scrub-and-alerts) (not written)
+14. [Borg target](#14-borg-target) (not written)
+15. [Moving data from landfill](#15-moving-data-from-landfill) (not written)
+
+Part 2, upkeep:
+
+- [U1. Lifting the kernel hold](#u1-lifting-the-kernel-hold)
+- [U2. Re-binding Clevis](#u2-re-binding-clevis)
+- [U3. Trouble](#u3-trouble)
+
+---
+
+# Part 1: Build
+
+## 1. BIOS settings
+
+Done by hand. Redo after a BIOS update or a CMOS reset.
+
+1. **junkyard (BIOS):** Check the RAM sticks are in slots **A2 and B2** (the dual-channel pair).
+2. **junkyard (BIOS):** Set **CPU Cooler Tuning = Boxed Cooler**. This keeps power limits sane for the stock cooler.
+3. **junkyard (BIOS):** Set **Restore after AC Power Loss = Power On**, so the NAS comes back by itself after an outage.
+4. **junkyard (BIOS):** Set **Secure Boot = Disabled**. The OpenZFS kmod is unsigned, and enrolling our own MOK key was decided against.
+5. **junkyard (BIOS):** Save and exit.
+
+If the CPU runs hot, check the stock cooler's seating first ([history](history.md)).
+
+**Done when:**
+
+- **junkyard:** `mokutil --sb-state` prints `SecureBoot disabled`.
+- **junkyard:** The CPU package temperature stays well under 100 °C under load (`sensors` once `lm_sensors` is installed).
+
+## 2. RHEL install
+
+RHEL 10.3 DVD ISO, USB stick. Red Hat Developer subscription.
+
+Before a reinstall, unregister the old install (on junkyard:
+`sudo subscription-manager unregister`), so the Red Hat console doesn't keep a
+stale system.
+
+Installer choices, in the order the installer shows them:
+
+1. **Language:** English (United States). Keyboard `us`.
+2. **Time & Date:** America/Chicago, network time on.
+3. **Software Selection:** **Minimal Install**, no add-ons.
+4. **Network & Host Name:** turn the Ethernet (`enp2s0`) **ON**. Host name `junkyard`, then **Apply**. (The installer names the volume group after the host name, and the play expects `rhel_junkyard`.)
+5. **Connect to Red Hat:** Authentication **Activation Key**, the organization ID and the activation key from junkyard's vault (lab-private) (the same values you entered there). **Uncheck** "Connect to Red Hat Insights". Leave System Purpose empty. Click **Register**. The play's registration task then has nothing to do.
+6. **Installation Destination:** select only the Samsung 970 PRO. Storage Configuration **Custom**. (The "Encrypt my data" box disappears here; it's on the next page.) Click **Done**.
+7. **Manual Partitioning:** if an old install is listed, select any of its partitions, click **−**, check **Delete all file systems which are only used by Red Hat Enterprise Linux…**, and click **Delete It**. Without this there's no free space and step 9 fails. Leave the `/boot/efi` (`nvme0n1p1`) that stays under **Unknown**: the new install reuses it. Leave the USB stick (`sda`, `iso9660`) too.
+8. **Manual Partitioning:** scheme **LVM**. Check **Encrypt my data**.
+9. **Manual Partitioning:** click "Click here to create them automatically".
+10. **Manual Partitioning:** select `/home`. Set **Desired Capacity** to `50 GiB`. Click **Update Settings**. (If the installer made no `/home`, add it with `+`: mount point `/home`, `50 GiB`, XFS.)
+11. **Manual Partitioning:** with `/home` still selected, click **Modify...** under Volume Group. **Don't skip this:** until it's done, the Volume Group dropdown shows only about 4 MiB free. Check: name `rhel_junkyard`, **Encrypt** checked, LUKS version `luks2`. Set **Size policy** to **As large as possible** (otherwise the VG shrinks to fit the LVs and the free space is left outside LVM). Click **Save**. The dropdown now shows `rhel_junkyard (338.75 GiB free)`.
+12. **Manual Partitioning:** check the list: `/boot/efi` about 600 MiB, `/boot` 2 GiB, `/` 70 GiB, `swap` about 15.6 GiB, `/home` 50 GiB, all XFS except efi and swap. Click **Done**.
+13. **Disk Encryption Passphrase:** enter the LUKS passphrase. Use a long generated one, saved in Vaultwarden **and** on paper before you continue (nuc runs Vaultwarden, and nuc is also the Tang server). Click **Save Passphrase**, then **Accept Changes**.
+14. **Root Account:** leave root **disabled**. Emergency mode still works through the GRUB step in U3 ("Boot stops in emergency mode").
+15. **User Creation:** `richard`, **Make this user administrator** checked, a password (console, Cockpit and `sudo`; SSH is key-only after the play).
+16. **KDUMP:** it shows "Kdump may require extra setup for encrypted devices" and blocks the install until opened. Open it, leave kdump **enabled**, click **Done**. (Whether a crash dump works with the encrypted root is untested: see Status.)
+17. Click **Begin Installation**.
+18. When it finishes, click **Reboot System**. Leave the USB stick in for now: pulling it before the reboot confuses the installer.
+19. **junkyard:** When the screen goes black, pull the USB stick. (If the installer's boot menu comes up anyway, pull the stick and press Ctrl-Alt-Del.)
+20. **junkyard (console):** At boot, type the LUKS passphrase.
+
+### 2a. After the first boot
+
+The UDM DHCP reservation and both DNS records (`junkyard`, `junkyard-pit`)
+stay the same across reinstalls: same MAC, same IP. The SSH host key changes
+on every reinstall.
+
+1. **junkyard (console):** Print the host key fingerprint:
+   ```
+   ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+   ```
+2. **desk:** Remove the old host keys:
+   ```
+   ssh-keygen -R junkyard
+   ```
+3. **desk:**
+   ```
+   ssh-keygen -R junkyard.<domain>
+   ```
+4. **desk:**
+   ```
+   ssh-keygen -R <junkyard-ip>
+   ```
+5. **desk:** Connect. Accept only if the fingerprint matches step 1:
+   ```
+   ssh junkyard true
+   ```
+6. **desk:** Install desk's key:
+   ```
+   ssh-copy-id junkyard
+   ```
+
+7. **macbook:** Remove the old host keys:
+   ```
+   ssh-keygen -R junkyard
+   ```
+8. **macbook:**
+   ```
+   ssh-keygen -R junkyard.<domain>
+   ```
+9. **macbook:**
+   ```
+   ssh-keygen -R <junkyard-ip>
+   ```
+10. **phone:** In the SSH app, delete the saved host key for junkyard. (The macbook and phone keys arrive with the play's authorized_keys in section 4; they're tested there.)
+
+**Done when (desk):** `ssh junkyard true` works without asking for a password.
+
+### 2b. Check the disk layout
+
+The layout and why: [design: Boot disk](design.md#boot-disk).
+
+1. **junkyard:** The partitions. Expect `nvme0n1p1` (vfat, about 600M), `nvme0n1p2` (xfs, 2G) and `nvme0n1p3` (`crypto_LUKS`) with the LVs inside it:
+   ```
+   lsblk -f /dev/nvme0n1
+   ```
+2. **junkyard:** The free space. Expect `VFree` about 339g:
+   ```
+   sudo vgs rhel_junkyard
+   ```
+
+**Done when:** both match. If the installer's sizes differ, fix them before section 3.
+
+## 3. OpenZFS install
+
+By hand, before Ansible. Then run Ansible (section 4) **before** any
+`dnf update`: until the hold is in place, an update installs the newest
+kernel and makes it the default.
+
+1. **junkyard:** Install the repo package:
+   ```
+   sudo dnf install https://zfsonlinux.org/epel/zfs-release-3-0.el10.noarch.rpm
+   ```
+2. **junkyard:** Check the key fingerprint. Compare it with the one on the OpenZFS "RHEL-based distro" install page, not only with this file:
+   ```
+   gpg --show-keys --with-fingerprint /etc/pki/rpm-gpg/RPM-GPG-KEY-openzfs-el-10
+   ```
+   Expected: `7DC7 299D CF7C 7FD9 CD87  701B A599 FD5E 9DB8 4141` (OpenZFS <release@openzfs.org>).
+3. **junkyard:** Turn off the DKMS repo:
+   ```
+   sudo dnf config-manager --disable zfs
+   ```
+4. **junkyard:** Turn on the kABI-tracking kmod repo:
+   ```
+   sudo dnf config-manager --enable zfs-kmod
+   ```
+5. **junkyard:** Install ZFS. If the installed kernel is from an older RHEL minor than the one the repo builds for, this also pulls in a kernel from that minor. If it's the same minor, the installed kernel is kept and the kmod is linked into it:
+   ```
+   sudo dnf install zfs
+   ```
+6. **junkyard:** Show which kernel the kmod was built for (the directory under `/lib/modules`):
+   ```
+   rpm -ql kmod-zfs | grep -m1 '^/lib/modules'
+   ```
+7. **junkyard:** Install exactly that kernel, if it isn't installed yet (replace the version with step 6's). It becomes the default, since the hold isn't in place yet:
+   ```
+   sudo dnf install kernel-6.12.0-264.22.1.el10_3
+   ```
+8. **desk:** Set `junkyard_boot_kernel` in `ansible/playbooks/junkyard.yml` to that kernel (plus `.x86_64`), if it differs.
+9. **junkyard:** Update everything except the kernel:
+   ```
+   sudo dnf update --exclude='kernel*'
+   ```
+10. **junkyard (BIOS):** Secure Boot off (section 1, step 4).
+11. **junkyard:** Reboot:
+    ```
+    sudo systemctl reboot
+    ```
+12. **junkyard (console):** Type the LUKS passphrase.
+13. **junkyard:** Check it booted the kmod's kernel:
+    ```
+    uname -r
+    ```
+14. **junkyard:** Load the module. Its messages go to the console and the kernel log (`journalctl -k`), not to your SSH terminal; `module verification failed ... tainting kernel` and `license 'CDDL' taints kernel` are expected (unsigned, non-GPL module):
+    ```
+    sudo modprobe zfs
+    ```
+
+**Done when (junkyard):** `zfs version` prints both `zfs-2.x` and `zfs-kmod-2.x`, with the same version.
+
+## 4. Ansible run
+
+What it does: everything in the play's header comment. Pushover comes first:
+the junkyard play refuses to run without `/usr/local/bin/pushover`.
+
+**On a rebuild,** the play stops at the data-drive keyfile check (see
+Status, "Known gaps").
+
+The play checks a fresh key-only login from desk three times: after
+authorized_keys, after the sshd reload, and after the firewall change. If a
+check fails, the play stops.
+
+1. **desk:** Open a terminal and SSH into junkyard. Leave this session open the whole time; it's the way back in if something goes wrong (an sshd reload doesn't drop it):
+   ```
+   ssh junkyard
+   ```
+2. **desk (new terminal):** Go to the repo:
+   ```
+   cd ~/git/lab/ansible
+   ```
+3. **desk:** Pushover dry run. Expect `/usr/local/bin/pushover` and `/etc/pushover.conf` (contents hidden by `no_log`):
+   ```
+   labup pushover --limit junkyard --check --diff
+   ```
+4. **desk:** Apply it:
+   ```
+   labup pushover --limit junkyard
+   ```
+5. **desk:** junkyard dry run. On the first run, the EPEL and COPR package tasks fail in check mode (the repos aren't there yet); those failures are ignored. Read the authorized_keys diff: only the three keys, with comments `desk`, `macbook` and `phone`:
+   ```
+   labup junkyard --check --diff
+   ```
+6. **desk:** Apply:
+   ```
+   labup junkyard
+   ```
+7. **macbook:** Check that a new SSH login still works:
+   ```
+   ssh junkyard true
+   ```
+8. **phone:** Open a new SSH login to junkyard in the SSH app.
+9. **desk:** etckeeper dry run (EPEL has it now):
+   ```
+   labup etckeeper --limit junkyard --check --diff
+   ```
+10. **desk:** Apply etckeeper:
+    ```
+    labup etckeeper --limit junkyard
+    ```
+11. **desk:** motd dry run:
+    ```
+    labup motd --limit junkyard --check --diff
+    ```
+12. **desk:** Apply the motd:
+    ```
+    labup motd --limit junkyard
+    ```
+13. **desk:** Close the SSH session from step 1.
+
+**Done when:** the play finishes with no failures. Then section 5.
+
+## 5. Verify
+
+1. **desk:** Password login is refused (expect `Permission denied (publickey)`):
+   ```
+   ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password junkyard
+   ```
+2. **junkyard:** Check the effective sshd settings. Expect `passwordauthentication no`, `kbdinteractiveauthentication no`, `permitrootlogin no`, `allowusers richard`, `x11forwarding no`:
+   ```
+   sudo sshd -T | grep -E '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|allowusers|x11forwarding) '
+   ```
+3. **junkyard:** Check the firewall. Expect no `ssh` or `cockpit` under `services` (`dhcpv6-client` stays), and the four rich rules:
+   ```
+   sudo firewall-cmd --zone=public --list-all
+   ```
+4. **junkyard:** The static hostname is set:
+   ```
+   hostnamectl --static
+   ```
+5. **junkyard:** The default kernel is the pinned one (`junkyard_boot_kernel` in the play):
+   ```
+   sudo grubby --default-kernel
+   ```
+6. **junkyard:** New kernels won't become the default. Expect `UPDATEDEFAULT=no`:
+   ```
+   grep UPDATEDEFAULT /etc/sysconfig/kernel
+   ```
+7. **junkyard:** The hold is active. This lists nothing named `kernel*`, `kmod-zfs` or `zfs*`:
+   ```
+   dnf check-update
+   ```
+8. **junkyard:** The hostid. Expect `73b8a4fa`:
+   ```
+   hostid
+   ```
+9. **junkyard:** Reboot, to test the play's boot-time pieces (`/tmp`, `/home` options, the pinned kernel, the boot check):
+   ```
+   sudo systemctl reboot
+   ```
+10. **junkyard (console):** Type the LUKS passphrase.
+11. **junkyard:** Still the pinned kernel:
+    ```
+    uname -r
+    ```
+12. **junkyard:** The boot check ran at boot and passed (`status=0/SUCCESS`):
+    ```
+    systemctl status junkyard-boot-check.service
+    ```
+13. **junkyard:** Check `/home`. Expect `/dev/mapper/rhel_junkyard-home`, about 50G, and `nodev,nosuid` among the options:
+    ```
+    findmnt -o SOURCE,SIZE,OPTIONS /home
+    ```
+14. **junkyard:** Check `/tmp`. Expect `tmpfs` with `nosuid,nodev,noexec`:
+    ```
+    findmnt -o SOURCE,OPTIONS /tmp
+    ```
+15. **junkyard:** Check the free space. Expect `VFree` about 339g:
+    ```
+    sudo vgs rhel_junkyard
+    ```
+16. **junkyard:** The repos. Expect `epel`, `codeready-builder-for-rhel-10-x86_64-rpms`, the starship COPR and `zfs-kmod`, and no `zfs`:
+    ```
+    dnf repolist
+    ```
+17. **junkyard:** Still registered:
+    ```
+    sudo subscription-manager status
+    ```
+18. **junkyard:** Insights and rhc are gone. Expect "not installed" for both:
+    ```
+    rpm -q insights-client rhc
+    ```
+19. **junkyard:** The timers are scheduled. Expect `dnf-automatic.timer` and `zfs-kmod-watch.timer` with a next run time:
+    ```
+    systemctl list-timers dnf-automatic.timer zfs-kmod-watch.timer
+    ```
+20. **junkyard:** Run the kmod watcher once. Expect `No new kmod-zfs` (or a Pushover, if OpenZFS has published one):
+    ```
+    sudo systemctl start zfs-kmod-watch.service && journalctl -u zfs-kmod-watch.service -b -o cat --no-pager | grep kmod-zfs
+    ```
+21. **junkyard:** Send a test alert. Expect a "Junkyard Dawg" Pushover titled `junkyard: test failed`:
+    ```
+    sudo systemctl start junkyard-alert@test.service
+    ```
+22. **junkyard:** Check node-exporter answers locally:
+    ```
+    curl -s localhost:9100/metrics | head -3
+    ```
+23. **desk:** Open `https://junkyard-pit.<domain>` and log in to Cockpit as `richard`.
+24. **junkyard:** Check etckeeper has a first commit:
+    ```
+    sudo git -C /etc log --oneline | tail -1
+    ```
+25. **desk:** Check the motd line appears at login:
+    ```
+    ssh junkyard
+    ```
+
+**Done when:** every step matches. If SSH or the boot goes wrong: U3.
+
+## 6. Network-bound unlock (Tang + Clevis)
+
+Why: [encryption.md](encryption.md) and [design: Encryption](design.md#encryption).
+Config: `ansible/playbooks/nbde.yml`
+(play 1 on nuc: Tang; play 2 on junkyard: Clevis). Nothing here is by hand
+except the tests and the re-bind.
+
+| | |
+|---|---|
+| Tang | nuc, `tangd.socket` on 7500/tcp, only junkyard and localhost may connect (socket allow-list + ufw rule) |
+| Tang keys | nuc `/srv/tang` (`_tang`, 0440), backed up by nuc's Borg with the rest of `/srv` |
+| Binding | `/dev/nvme0n1p3`, its own LUKS keyslot, sss threshold 2: Tang AND TPM2 (PCR 7) |
+| Fallback | The LUKS passphrase (keyslot 0): Vaultwarden, paper, `vault_junkyard_luks_passphrase` |
+| Switch port | USW-16-PoE port 16, Port Mode **Edge** (set by hand in UniFi; STP stays on). Why: [design: Boot time](design.md#boot-time) |
+
+### 6a. Deploy
+
+1. **junkyard:** Note the boot time now, to compare after (the line starting `Startup finished`):
+   ```
+   systemd-analyze
+   ```
+2. **desk:** Go to the repo:
+   ```
+   cd ~/git/lab/ansible
+   ```
+3. **desk:** Dry run. On the first run, expect `changed` for the two drop-ins, `tang` and the ufw rule on nuc, and for the Clevis packages and `lab-clevis.conf` on junkyard. A few tasks fail and are shown as `ignored` (the package or Tang isn't there yet in a dry run): that's expected. Anything `failed` that isn't ignored is not:
+   ```
+   labup nbde --check --diff
+   ```
+4. **desk:** Apply it:
+   ```
+   labup nbde
+   ```
+   Expect `Generate the Tang keys` changed, `Bind the boot disk` changed, and `Show the binding` printing one line like `1: sss '{"t":2,"pins":{"tang":[{"url":"http://<nuc-ip>:7500"}],"tpm2":{...,"pcr_ids":"7"}}}'`. Then `The binding unlocks with Tang + TPM` and `The initramfs has Clevis and the network line` pass, and the recap shows `failed=0`.
+5. **desk:** Run it again. Expect `changed=0` on both hosts:
+   ```
+   labup nbde
+   ```
+
+6. **desk:** Check that other hosts can't reach Tang. Expect a timeout or `Connection refused`, not JSON (only junkyard and localhost are allowed):
+   ```
+   curl -sS -m 5 http://<nuc-ip>:7500/adv
+   ```
+
+**Done when:** step 5 shows no changes and step 6 gets no answer.
+
+### 6b. Test: normal reboot
+
+1. **junkyard:** Reboot:
+   ```
+   sudo systemctl reboot
+   ```
+2. **junkyard (console):** Watch, don't type. Expect the passphrase prompt to appear and then go away by itself after a few seconds.
+3. **desk:** Check it's up:
+   ```
+   ssh junkyard true
+   ```
+4. **junkyard:** Compare the boot time with 6a step 1:
+   ```
+   systemd-analyze
+   ```
+
+**Done when:** step 2 needed no typing.
+
+### 6c. Test: Tang down
+
+**Not run yet.**
+
+What happens when nuc is down while junkyard boots (after a power cut, nuc
+may come up later than junkyard).
+
+1. **nuc:** Stop Tang:
+   ```
+   sudo systemctl stop tangd.socket
+   ```
+2. **junkyard:** Reboot:
+   ```
+   sudo systemctl reboot
+   ```
+3. **junkyard (console):** Expect the passphrase prompt to stay. Wait two minutes, don't type.
+4. **nuc:** Start Tang:
+   ```
+   sudo systemctl start tangd.socket
+   ```
+5. **junkyard (console):** Expect the prompt to go away by itself within about a minute: Clevis keeps retrying. If it's still there after three minutes, type the passphrase, and write down that Clevis doesn't retry here (then a nuc outage means a trip to the console).
+6. **desk:** Check it's up:
+   ```
+   ssh junkyard true
+   ```
+
+**Done when:** you know which way step 5 went, and junkyard is up.
+
+## 7. Data drives: install and burn-in
+
+How deep and why: [design: Burn-in](design.md#burn-in).
+
+**Destructive.** `badblocks -w` overwrites the whole drive. Only ever point
+it at a `/dev/disk/by-id/ata-TOSHIBA_...` path, never at `/dev/sdX` (those
+letters can change between boots) and never at the NVMe.
+
+Run it inside the seller's return window. Total about 4 days: SMART long test
+about 1 day, `badblocks` about 2 days (one write pass, one read pass, about
+22 h each on 16 TB), SMART long test about 1 day. Both drives run at once.
+
+Below, `<A>` and `<B>` are the two drives' full `/dev/disk/by-id/` paths from
+7a step 12, and `<a>` and `<b>` their serial numbers.
+
+### 7a. Install
+
+1. **junkyard (hardware):** Use **SATA5 and SATA6**, the right-hand pair (SATA8 top left, SATA7 bottom left, SATA6 top right, SATA5 bottom right). All four come from the B760 chipset. SATA8 stops working if an M.2 **SATA** SSD goes in M2_2 (an NVMe drive there doesn't disable it), so SATA8 is used last. M2_1 (the boot drive) is wired to the CPU and shares nothing.
+2. **junkyard:** Shut down:
+   ```
+   sudo systemctl poweroff
+   ```
+3. **junkyard:** Unplug the power cord.
+4. **junkyard:** Mount both drives in the case's drive trays.
+5. **junkyard:** Connect a SATA data cable from each drive to the ports from step 1.
+6. **junkyard:** Connect a SATA power cable to each drive.
+7. **junkyard:** Plug the power cord back in and boot into the BIOS.
+8. **junkyard (BIOS):** Check that both drives are listed and the SATA mode is AHCI.
+9. **junkyard (BIOS):** Save and exit.
+10. **desk:** Log in:
+    ```
+    ssh junkyard
+    ```
+11. **junkyard:** Make a folder for the results:
+    ```
+    mkdir -p ~/burnin
+    ```
+12. **junkyard:** List the drives' by-id paths. Use the two lines without `-part`; they are `<A>` and `<B>`:
+    ```
+    ls -l /dev/disk/by-id/ | grep ata-TOSHIBA
+    ```
+13. **junkyard:** Check drive A's serial matches its label, and note it as `<a>`:
+    ```
+    sudo smartctl -i <A>
+    ```
+14. **junkyard:** Same for drive B (`<b>`):
+    ```
+    sudo smartctl -i <B>
+    ```
+
+**Done when:** both drives are listed with the serials printed on their labels.
+
+### 7b. SMART baseline and first long test
+
+1. **junkyard:** Save drive A's full SMART report:
+   ```
+   sudo smartctl -x <A> > ~/burnin/<a>-1-before.txt
+   ```
+2. **junkyard:** Same for drive B:
+   ```
+   sudo smartctl -x <B> > ~/burnin/<b>-1-before.txt
+   ```
+3. **junkyard:** Check drive A's starting counters. `Reallocated_Sector_Ct`, `Current_Pending_Sector` and `Offline_Uncorrectable` should be `0`. Note `Power_On_Hours` (refurbished drives often show tens of thousands):
+   ```
+   sudo smartctl -A <A>
+   ```
+4. **junkyard:** Same for drive B:
+   ```
+   sudo smartctl -A <B>
+   ```
+5. **junkyard:** Start drive A's long test. It runs inside the drive and prints how long it will take (about a day):
+   ```
+   sudo smartctl -t long <A>
+   ```
+6. **junkyard:** Start drive B's long test:
+   ```
+   sudo smartctl -t long <B>
+   ```
+7. **junkyard (after the time from step 5):** Check drive A's result. The top line must say `Completed without error`. If it says the test is still running, check again later:
+   ```
+   sudo smartctl -l selftest <A>
+   ```
+8. **junkyard:** Same for drive B:
+   ```
+   sudo smartctl -l selftest <B>
+   ```
+
+**Done when:** both long tests read `Completed without error`. Anything else: stop and contact the seller.
+
+### 7c. badblocks (write + read pass)
+
+tmux keeps the runs going if SSH drops. Reattach with `tmux attach -t burnin`.
+
+1. **junkyard:** Start a tmux session:
+   ```
+   tmux new -s burnin
+   ```
+2. **junkyard (tmux, window 0):** Start drive A. `-b 4096` is required: with the default block size, a 16 TB drive has too many blocks for badblocks. `-t random` writes one random pattern and reads it back. Bad blocks are listed in the `-o` file:
+   ```
+   sudo badblocks -wsv -b 4096 -t random -o ~/burnin/<a>-badblocks.txt <A>
+   ```
+3. **junkyard (tmux):** Open a second window (Ctrl-b, then c).
+4. **junkyard (tmux, window 1):** Start drive B:
+   ```
+   sudo badblocks -wsv -b 4096 -t random -o ~/burnin/<b>-badblocks.txt <B>
+   ```
+5. **junkyard (tmux):** Open a third window (Ctrl-b, then c).
+6. **junkyard (tmux, window 2):** Watch the temperatures, refreshed every 10 minutes. Keep them under about 50 °C (the drive's operating limit is 55 °C). If they climb past that, improve the case airflow before continuing:
+   ```
+   sudo watch -n 600 "smartctl -A <A> | grep -i temperature; smartctl -A <B> | grep -i temperature"
+   ```
+7. **junkyard (tmux):** Detach (Ctrl-b, then d). Come back with `tmux attach -t burnin`.
+8. **junkyard (about 2 days later):** Reattach and check that both windows end with `Pass completed, 0 bad blocks found. (0/0/0 errors)`:
+   ```
+   tmux attach -t burnin
+   ```
+9. **junkyard:** Check both bad-block lists are empty. No output means no bad blocks:
+   ```
+   cat ~/burnin/<a>-badblocks.txt ~/burnin/<b>-badblocks.txt
+   ```
+
+**Done when:** both passes report 0 bad blocks and 0 errors.
+
+### 7d. Second long test and comparison
+
+Skipped for `junk-a` and `junk-b`: 7b and 7c were clean.
+
+1. **junkyard:** Start drive A's second long test:
+   ```
+   sudo smartctl -t long <A>
+   ```
+2. **junkyard:** Start drive B's:
+   ```
+   sudo smartctl -t long <B>
+   ```
+3. **junkyard (about a day later):** Check drive A's result:
+   ```
+   sudo smartctl -l selftest <A>
+   ```
+4. **junkyard:** Check drive B's result:
+   ```
+   sudo smartctl -l selftest <B>
+   ```
+5. **junkyard:** Save drive A's final report:
+   ```
+   sudo smartctl -x <A> > ~/burnin/<a>-2-after.txt
+   ```
+6. **junkyard:** Save drive B's:
+   ```
+   sudo smartctl -x <B> > ~/burnin/<b>-2-after.txt
+   ```
+7. **junkyard:** Compare drive A's counters before and after:
+   ```
+   diff <(grep -E 'Reallocated|Pending|Offline_Uncorrectable|CRC' ~/burnin/<a>-1-before.txt) <(grep -E 'Reallocated|Pending|Offline_Uncorrectable|CRC' ~/burnin/<a>-2-after.txt)
+   ```
+8. **junkyard:** Same for drive B:
+   ```
+   diff <(grep -E 'Reallocated|Pending|Offline_Uncorrectable|CRC' ~/burnin/<b>-1-before.txt) <(grep -E 'Reallocated|Pending|Offline_Uncorrectable|CRC' ~/burnin/<b>-2-after.txt)
+   ```
+
+How to read it:
+
+- `Reallocated_Sector_Ct`, `Current_Pending_Sector` or `Offline_Uncorrectable` went up: the drive is failing. Return it.
+- Only `UDMA_CRC_Error_Count` went up: that's the cable or the connection, not the drive. Reseat or replace the SATA cable.
+- No lines from `diff`: nothing changed. Good.
+
+**Done when:** both second long tests read `Completed without error` and the
+`diff`s show no growth in reallocated, pending or uncorrectable sectors. Then
+the drives are ready for LUKS2 (section 8).
+
+## 8. Data drives: LUKS2
+
+Why and how it fits together: [encryption.md](encryption.md) and
+[design: Encryption](design.md#encryption). **Destructive** for anything on
+the two data drives. Use the `<A>` and `<B>` paths from 7a step 12, never
+`/dev/sdX`, never the NVMe.
+
+What it makes, per drive:
+
+| | Drive A | Drive B |
+|---|---|---|
+| GPT partition (one, whole disk) | `junk-a` | `junk-b` |
+| Path used below | `/dev/disk/by-partlabel/junk-a` | `/dev/disk/by-partlabel/junk-b` |
+| Keyslot 0 | the data-disk passphrase | the same passphrase |
+| Keyslot 1 | `/etc/luks-keys/junk.key` | the same keyfile |
+| Opened as | `/dev/mapper/junk-a` | `/dev/mapper/junk-b` |
+
+Drive names follow [design: Drive names](design.md#drive-names): arrival
+order, never reused, on the tray, and recorded in lab-private
+`docs/junkyard-drives.md`.
+
+Until 8f, a reboot leaves both drives locked. That's harmless: open them
+again with 8d.
+
+### 8a. Passphrase
+
+1. **Vaultwarden:** Generate a passphrase (6 words or more) and save it as a
+   new item, "junkyard data disks (LUKS)".
+2. **Paper:** Write it down, kept with the boot disk's.
+
+### 8b. Partition and format
+
+`<A>` and `<B>` are **full paths**, not serials:
+`/dev/disk/by-id/ata-TOSHIBA_MG08ACA16TE_<serial>`. Steps 3 to 5 find them.
+Don't use `/dev/sdX`: the kernel hands those letters out at each boot, in
+whatever order it finds the drives.
+
+1. **desk:** Log in:
+   ```
+   ssh junkyard
+   ```
+2. **junkyard:** Check no burn-in is still running. No output expected:
+   ```
+   pgrep -a badblocks
+   ```
+3. **junkyard:** List every disk with its serial. Expect two TOSHIBA drives of about 14.6T, each with no partitions under it and `FSTYPE` empty. Note which `sdX` has which serial (compare with lab-private `docs/junkyard-drives.md`):
+   ```
+   lsblk -o NAME,SIZE,MODEL,FSTYPE,PARTLABEL,SERIAL
+   ```
+4. **junkyard:** List the drives' by-id paths. Use the two lines without `-part`. Each ends in the serial, and its arrow (`-> ../../sdX`) must match step 3. The one with `junk-a`'s serial is `<A>`, the other `<B>`:
+   ```
+   ls -l /dev/disk/by-id/ | grep ata-TOSHIBA
+   ```
+5. **junkyard:** Check `<A>` once more, pasted in full. It must point at the `sdX` that step 3 showed with `junk-a`'s serial, never at anything `nvme`:
+   ```
+   ls -l <A>
+   ```
+6. **junkyard:** Partition drive A. This erases whatever is on `<A>`, and `-s` means nobody asks first:
+   ```
+   sudo parted -s <A> mklabel gpt mkpart junk-a 1MiB 100%
+   ```
+
+   | Part | What it does |
+   |---|---|
+   | `-s` | `--script`: parted asks no questions. A flag for parted, not part of the path. Steps 3 to 5 are the "are you sure?" |
+   | `<A>` | The full by-id path from step 4 |
+   | `mklabel gpt` | Writes a new, empty GPT partition table. The destructive part |
+   | `mkpart junk-a` | Makes one partition. On GPT the word after `mkpart` is its name, which becomes `/dev/disk/by-partlabel/junk-a` |
+   | `1MiB 100%` | From 1 MiB (aligned to the 4 KiB sectors) to the end of the disk |
+
+7. **junkyard:** Same check for `<B>` (must point at the other `sdX`):
+   ```
+   ls -l <B>
+   ```
+8. **junkyard:** Partition drive B:
+   ```
+   sudo parted -s <B> mklabel gpt mkpart junk-b 1MiB 100%
+   ```
+9. **junkyard:** Check each drive now has one partition: `junk-a` under the `sdX` with `junk-a`'s serial, `junk-b` under the other:
+   ```
+   lsblk -o NAME,SIZE,PARTLABEL,SERIAL
+   ```
+10. **junkyard:** Format A's partition. Type `YES`, then paste the passphrase twice. `--sector-size 4096` encrypts in 4 KiB units, matching the drives' physical sectors and the pool's `ashift=12`; the rest are the defaults (AES-XTS, 512-bit key, argon2id). From here on, the `by-partlabel` paths are used: no serials, and they can only name the right partition:
+    ```
+    sudo cryptsetup luksFormat --type luks2 --sector-size 4096 --label junk-a /dev/disk/by-partlabel/junk-a
+    ```
+11. **junkyard:** Same for B:
+    ```
+    sudo cryptsetup luksFormat --type luks2 --sector-size 4096 --label junk-b /dev/disk/by-partlabel/junk-b
+    ```
+12. **junkyard:** Test the passphrase on A. No error means it's right:
+    ```
+    sudo cryptsetup open --test-passphrase /dev/disk/by-partlabel/junk-a
+    ```
+13. **junkyard:** Same for B:
+    ```
+    sudo cryptsetup open --test-passphrase /dev/disk/by-partlabel/junk-b
+    ```
+
+**Done when:** both partitions are LUKS2 and the passphrase opens both.
+
+### 8c. Keyfile
+
+1. **junkyard:** Make the folder, root-only:
+   ```
+   sudo install -d -m 0700 /etc/luks-keys
+   ```
+2. **junkyard:** Make the keyfile, root-only from the start:
+   ```
+   sudo sh -c 'umask 077 && head -c 64 /dev/urandom > /etc/luks-keys/junk.key'
+   ```
+3. **junkyard:** Check it: `-rw-------`, `root root`, `etc_t`, 64 bytes:
+   ```
+   sudo ls -lZ /etc/luks-keys
+   ```
+4. **junkyard:** Add the keyfile to A (asks for the passphrase):
+   ```
+   sudo cryptsetup luksAddKey /dev/disk/by-partlabel/junk-a /etc/luks-keys/junk.key
+   ```
+5. **junkyard:** Same for B:
+   ```
+   sudo cryptsetup luksAddKey /dev/disk/by-partlabel/junk-b /etc/luks-keys/junk.key
+   ```
+6. **junkyard:** Check A: `Label: junk-a`, keyslots `0` and `1`, and `sector: 4096 [bytes]` under `Data segments`. Note the `UUID:` line for `crypttab`:
+   ```
+   sudo cryptsetup luksDump /dev/disk/by-partlabel/junk-a
+   ```
+7. **junkyard:** Same for B (`Label: junk-b`):
+   ```
+   sudo cryptsetup luksDump /dev/disk/by-partlabel/junk-b
+   ```
+
+**Done when:** both drives show keyslots 0 and 1.
+
+### 8d. Open with the keyfile
+
+1. **junkyard:** Open A with the keyfile (no prompt):
+   ```
+   sudo cryptsetup open --key-file /etc/luks-keys/junk.key /dev/disk/by-partlabel/junk-a junk-a
+   ```
+2. **junkyard:** Same for B:
+   ```
+   sudo cryptsetup open --key-file /etc/luks-keys/junk.key /dev/disk/by-partlabel/junk-b junk-b
+   ```
+3. **junkyard:** Check: under each drive, a partition, and under that a `crypt` device, `junk-a` and `junk-b`:
+   ```
+   lsblk -o NAME,SIZE,TYPE,FSTYPE,PARTLABEL <A> <B>
+   ```
+
+**Done when:** `/dev/mapper/junk-a` and `/dev/mapper/junk-b` exist, opened
+with the keyfile.
+
+### 8e. Label and record
+
+1. **junkyard:** Show each drive's name next to its serial:
+   ```
+   lsblk -o NAME,SERIAL,PARTLABEL <A> <B>
+   ```
+2. **junkyard (hardware):** Label each drive's tray with its name (`junk-a`, `junk-b`), next to the serial label.
+3. **desk:** Record both drives in lab-private `docs/junkyard-drives.md`: name, serial, SATA port, date added.
+
+**Done when:** both trays carry their names and the record is committed in
+lab-private.
+
+### 8f. crypttab and a reboot test
+
+The play writes one `crypttab` line per drive (`junkyard_data_luks` in
+`junkyard.yml`) and checks the keyfile is there and root-only. It never
+creates the keyfile. The reboot proves the drives open by themselves, while
+they're still empty.
+
+1. **desk:** Go to the repo:
+   ```
+   cd ~/git/lab/ansible
+   ```
+2. **desk:** Dry run. Expect `changed` only for `Data drives in crypttab` (`junk-a` and `junk-b`):
+   ```
+   labup junkyard --check --diff
+   ```
+3. **desk:** Apply it:
+   ```
+   labup junkyard
+   ```
+4. **junkyard:** Check the file: the boot disk's line (`luks-...`) unchanged, plus `junk-a` and `junk-b`, each with `UUID=...`, `/etc/luks-keys/junk.key` and `luks`:
+   ```
+   sudo cat /etc/crypttab
+   ```
+5. **junkyard:** Build a test initramfs to the side. It doesn't touch `/boot`; it shows what the next real one will contain:
+   ```
+   sudo dracut /var/tmp/initramfs-test.img
+   ```
+6. **junkyard:** Check the keyfile isn't in it (the initramfs is unencrypted). No output expected:
+   ```
+   sudo lsinitrd /var/tmp/initramfs-test.img | grep luks-keys
+   ```
+7. **junkyard:** Check its `crypttab` has only the boot disk's line, no `junk-a` or `junk-b`:
+   ```
+   sudo lsinitrd -f etc/crypttab /var/tmp/initramfs-test.img
+   ```
+8. **junkyard:** Delete the test image:
+   ```
+   sudo rm /var/tmp/initramfs-test.img
+   ```
+9. **junkyard:** Reboot:
+   ```
+   sudo systemctl reboot
+   ```
+10. **junkyard (console):** Watch, don't type. The boot disk unlocks by itself as usual (6b), and nothing asks for the data drives.
+11. **desk:** Log in:
+    ```
+    ssh junkyard
+    ```
+12. **junkyard:** Check both drives opened: a `crypt` device `junk-a` and `junk-b`, one under each partition:
+    ```
+    lsblk -o NAME,TYPE,PARTLABEL /dev/disk/by-partlabel/junk-a /dev/disk/by-partlabel/junk-b
+    ```
+13. **junkyard:** Check nothing failed. Expect `0 loaded units listed`:
+    ```
+    systemctl --failed
+    ```
+
+**Done when:** after the reboot both drives are open without any typing, and
+the keyfile isn't in the initramfs.
+
+## 9. The pool
+
+Made by hand on the two LUKS2 devices from section 8, never on the raw
+drives: ZFS must only ever see `/dev/mapper/junk-a` and `/dev/mapper/junk-b`.
+The options and why: [design: Pool](design.md#pool).
+
+The pool records the hostid (`junkyard_hostid` in the play): a different one
+on import means `zpool import -f`. 9a step 2 checks it.
+
+### 9a. Create
+
+1. **desk:** Log in:
+   ```
+   ssh junkyard
+   ```
+2. **junkyard:** Check the hostid is the play's (`73b8a4fa`):
+   ```
+   hostid
+   ```
+3. **junkyard:** Check both LUKS devices are open, one under each partition:
+   ```
+   lsblk -o NAME,TYPE,PARTLABEL /dev/disk/by-partlabel/junk-a /dev/disk/by-partlabel/junk-b
+   ```
+4. **junkyard:** Check there's no pool yet. Expect `no pools available`:
+   ```
+   zpool list
+   ```
+5. **junkyard:** Dry run. `-n` only prints the layout it would create: `junk`, then `mirror`, then `junk-a` and `junk-b` under it. Nothing is written:
+   ```
+   sudo zpool create -n -o ashift=12 -o autoexpand=on -O compression=lz4 -O atime=off -O xattr=sa -O acltype=posixacl -O dnodesize=auto -O normalization=formD -O canmount=off junk mirror /dev/mapper/junk-a /dev/mapper/junk-b
+   ```
+6. **junkyard:** Create it: the same command without `-n`. `-o` sets pool properties, `-O` the root dataset's, which every dataset inherits. If it complains that a device is in use or has a filesystem on it, **stop**: never add `-f` without checking why:
+   ```
+   sudo zpool create -o ashift=12 -o autoexpand=on -O compression=lz4 -O atime=off -O xattr=sa -O acltype=posixacl -O dnodesize=auto -O normalization=formD -O canmount=off junk mirror /dev/mapper/junk-a /dev/mapper/junk-b
+   ```
+
+**Done when:** step 6 printed nothing (no output means it worked).
+
+### 9b. Check
+
+1. **junkyard:** Pool health: `state: ONLINE`, and `junk`, `mirror-0`, `junk-a`, `junk-b` all `ONLINE` with `0 0 0` errors:
+   ```
+   zpool status junk
+   ```
+2. **junkyard:** Pool properties. Expect `ashift 12` and `autoexpand on`:
+   ```
+   zpool get ashift,autoexpand junk
+   ```
+3. **junkyard:** Root dataset properties. Expect the values from [design: Pool](design.md#pool) and `utf8only on`. `SOURCE` is `local` for the ones set in step 6; `normalization` and `utf8only` show `-` (fixed at creation), `mountpoint` shows `default`:
+   ```
+   zfs get compression,atime,xattr,acltype,dnodesize,normalization,utf8only,canmount,mountpoint junk
+   ```
+4. **junkyard:** Size and mount. Expect a bit under 14.6T available (ZFS holds a little back), and `MOUNTPOINT` `/junk` (not mounted itself: `canmount=off`):
+   ```
+   zfs list junk
+   ```
+5. **junkyard:** Check the pool is in the cache file that `zfs-import-cache.service` reads at boot:
+   ```
+   ls -l /etc/zfs/zpool.cache
+   ```
+
+**Done when:** all of the above match.
+
+### 9c. Release at shutdown, and a reboot test
+
+ZFS has to let go of the drives before LUKS can close them at shutdown, or
+the shutdown hangs until the watchdog resets the box. The play installs
+`zfs-dracut` for that. Why: [design: Pool](design.md#pool).
+
+1. **junkyard:** Note the boot time now (the `initrd` figure):
+   ```
+   systemd-analyze
+   ```
+2. **desk:** Go to the repo:
+   ```
+   cd ~/git/lab/ansible
+   ```
+3. **desk:** Dry run. If this part isn't in place yet, expect `changed` for `zfs-dracut, the same version as zfs`, `Drop-in folders for the import services` and `Skip the pool import inside the initramfs` (two each) and `Reload systemd after the drop-ins`, and nothing else:
+   ```
+   labup junkyard --check --diff
+   ```
+4. **desk:** Apply it. Expect `Rebuild every initramfs` changed (if step 3 showed changes), then `The initramfs releases the pool, has Clevis, and no keyfile` ok:
+   ```
+   labup junkyard
+   ```
+5. **desk:** Run it again. Expect `changed=0`:
+   ```
+   labup junkyard
+   ```
+6. **junkyard:** Reboot:
+   ```
+   sudo systemctl reboot
+   ```
+7. **junkyard (console):** Watch the shutdown. It should finish within seconds, with no repeating `Disassembling device-mapper devices` lines. Then the boot disk unlocks by itself as usual. If the lines repeat again, let the watchdog reset it, and don't reboot again until it's looked at.
+8. **desk:** Log in:
+   ```
+   ssh junkyard
+   ```
+9. **junkyard:** Check the pool came back, `ONLINE` with both drives:
+   ```
+   zpool status junk
+   ```
+10. **junkyard:** Check the order: the two `junk-a` and `junk-b` unlock lines (`systemd-cryptsetup`), then the import. Inside the initramfs the import shows as skipped (`ConditionPathExists=!/etc/initrd-release`), if it shows there at all:
+    ```
+    journalctl -b -o short-monotonic -u 'systemd-cryptsetup@junk*' -u zfs-import-cache.service
+    ```
+11. **junkyard:** Compare the boot time with step 1. The `initrd` figure should be about the same:
+    ```
+    systemd-analyze
+    ```
+12. **junkyard:** Check nothing failed. Expect `0 loaded units listed`:
+    ```
+    systemctl --failed
+    ```
+
+**Done when:** a reboot takes seconds to shut down, the pool is `ONLINE`
+afterwards, and the boot time hasn't grown.
+
+## 10. Datasets
+
+Made by the play (`junkyard.yml`, "Datasets") from the list in
+[design: Datasets](design.md#datasets), which also says what the play sets
+on each. `junk/tdarr` isn't in it yet. This only makes empty datasets: no
+data moves and nothing is exported.
+
+### 10a. Create
+
+The play refuses to run from 04:00 to 05:59.
+
+1. **desk:** Dry run:
+   ```
+   labup junkyard --check --diff
+   ```
+   On the first run, expect changes only in the dataset tasks: `Pool root
+   properties`, `Datasets` (13 entries), `SELinux label for the pool's
+   files`, and the top folders (shown as created: the datasets don't exist
+   yet in a dry run, and nothing is written). `Every dataset is mounted` and `Apply the label`
+   are skipped in a dry run. If anything else shows a change, **stop**.
+2. **desk:** The real run:
+   ```
+   labup junkyard
+   ```
+
+### 10b. Check
+
+1. **junkyard:** Every dataset. Expect `junk` with `MOUNTED no` (the pool
+   root, `canmount=off`) and 13 datasets with `yes`; `RECSIZE 1M` on
+   `junk/media` only, 128K elsewhere; `SETUID` and `DEVICES` `off` everywhere:
+   ```
+   zfs list -r -o name,mounted,mountpoint,recordsize,setuid,devices junk
+   ```
+2. **junkyard:** The top folders. Expect `public_content_rw_t` on every
+   line; `richard richard` and `drwxr-xr-x` on the shared ones; `root root` and
+   `drwx------` on the five under `backups/`:
+   ```
+   ls -ldZ /junk /junk/* /junk/backups/*
+   ```
+3. **junkyard:** A folder really is the dataset, not the root disk. Expect
+   `junk/games` in the `Filesystem` column:
+   ```
+   df -h /junk/games
+   ```
+4. **junkyard:** Write a test file as yourself (no `sudo`):
+   ```
+   touch /junk/games/write-test
+   ```
+5. **junkyard:** Check its owner and label. Expect `richard richard` and
+   `public_content_rw_t` (a new file takes the folder's label):
+   ```
+   ls -lZ /junk/games/write-test
+   ```
+6. **junkyard:** Remove it:
+   ```
+   rm /junk/games/write-test
+   ```
+
+### 10c. Reboot test
+
+The datasets mount at boot from `zfs-mount.service`, after the import.
+
+1. **junkyard:** Reboot:
+   ```
+   sudo systemctl reboot
+   ```
+2. **desk:** Log in once it's back:
+   ```
+   ssh junkyard
+   ```
+3. **junkyard:** Expect the same 13 datasets with `MOUNTED yes`:
+   ```
+   zfs list -r -o name,mounted junk
+   ```
+4. **junkyard:** Check nothing failed. Expect `0 loaded units listed`:
+   ```
+   systemctl --failed
+   ```
+
+**Done when:** all 13 datasets are mounted after a reboot, with the label and
+owners from 10b.
+
+## 11. Snapshots
+
+Not written yet. Plan: [design: Snapshots](design.md#snapshots).
+
+## 12. NFS exports
+
+Not written yet. Plan: [design: File sharing](design.md#file-sharing).
+
+## 13. Scrub and alerts
+
+Not written yet. Plan: [design: Alerts and checks](design.md#alerts-and-checks).
+
+## 14. Borg target
+
+Not written yet. Plan: [design: Borg](design.md#borg).
+
+## 15. Moving data from landfill
+
+Not written yet. Plan: [design: Moving data from landfill](design.md#moving-data-from-landfill).
+
+---
+
+# Part 2: Upkeep
+
+## U1. Lifting the kernel hold
+
+Why the hold exists, and what it costs: [design: ZFS on RHEL](design.md#zfs-on-rhel).
+
+**When:** OpenZFS publishes kmods for a newer RHEL minor, or a newer ZFS
+version for the current one. `zfs-kmod-watch.timer` checks every Monday and
+sends a "ZFS hold can be lifted" Pushover, every week until it's done. Steps 1
+and 2 below are the same check by hand.
+
+**Never** run `zpool upgrade` right after a lift. New feature flags stop the
+older module from importing the pool, which rules out rolling back. Wait a few
+weeks.
+
+1. **junkyard:** Show which kernel the repo's newest kmod is built for (read-only):
+   ```
+   dnf -q --disableexcludes=main repoquery --repo zfs-kmod -l --latest-limit 1 kmod-zfs | grep -o '/lib/modules/[^/]*' | sort -u
+   ```
+2. **junkyard:** Show which kernel the installed kmod is built for:
+   ```
+   rpm -ql kmod-zfs | grep -o '/lib/modules/[^/]*' | sort -u
+   ```
+   If steps 1 and 2 match, and `dnf -q --disableexcludes=main check-update kmod-zfs` lists nothing, there's nothing to lift. Stop here.
+3. **junkyard:** Preview the upgrade (`--assumeno` changes nothing):
+   ```
+   sudo dnf --disableexcludes=main --setopt=strict=False --assumeno upgrade 'kernel*' 'kmod-zfs*' zfs 'zfs-*' 'libzfs*' 'libzpool*' 'libnvpair*' 'libuutil*' python3-pyzfs
+   ```
+4. **junkyard:** Check the preview. The new `kernel-core` must be from the **same** minor as step 1 (both `el10_N`). If RHEL is already a minor further, **stop**: the newest kernel would have no ZFS module. That case needs a specific older kernel and isn't covered here.
+5. **junkyard:** Note the new `kernel-core` version from the preview, plus `.x86_64` (for example `6.12.0-264.20.1.el10_3.x86_64`).
+6. **desk:** Make a branch:
+   ```
+   cd ~/git/lab && git switch main && git pull && git switch -c zfs-lift-<minor>
+   ```
+7. **desk:** Set `junkyard_boot_kernel` in `ansible/playbooks/junkyard.yml` to the version from step 5:
+   ```
+   nvim ansible/playbooks/junkyard.yml
+   ```
+8. **desk:** Go to the Ansible directory:
+   ```
+   cd ~/git/lab/ansible
+   ```
+9. **desk:** Lift. It refuses if a pool is unhealthy, scrubbing or resilvering. It upgrades the held packages, checks the new kernel has a zfs module matching zfs userland, and sets it as the default:
+   ```
+   labup junkyard --tags zfs_upgrade
+   ```
+10. **junkyard:** Reboot:
+    ```
+    sudo systemctl reboot
+    ```
+11. **junkyard:** Check the kernel is the new one:
+    ```
+    uname -r
+    ```
+12. **junkyard:** Check the module and userland match:
+    ```
+    zfs version
+    ```
+13. **junkyard:** Check the pool imported and is healthy:
+    ```
+    zpool status
+    ```
+14. **desk:** Check the whole play is clean. Expect no changes:
+    ```
+    labup junkyard --check --diff
+    ```
+15. **desk:** Commit, push, open the PR, merge.
+
+**If ZFS doesn't load after the reboot:** the boot disk is XFS, so the box
+still boots and SSH works; only the pool isn't imported. The data is safe.
+Roll back. The order matters: dnf won't remove the kernel that's running,
+and the play refuses to pin a kernel without a zfs module, so the old kernel
+is booted first by hand (step 1 is an exception to "no hand changes"; step 7
+confirms the repo and the host agree again).
+
+1. **junkyard:** Make the old kernel (the previous `junkyard_boot_kernel`) the default:
+   ```
+   sudo grubby --set-default /boot/vmlinuz-<old version>
+   ```
+2. **junkyard:** Reboot into it (no ZFS yet, that's expected):
+   ```
+   sudo systemctl reboot
+   ```
+3. **junkyard:** Find the lift's transaction ID:
+   ```
+   sudo dnf history list
+   ```
+4. **junkyard:** Undo it. The old kmod comes from OpenZFS's per-minor directory (replace `10.N` with the old minor, for example `10.2`):
+   ```
+   sudo dnf --disableexcludes=main --repofrompath=zfs-kmod-old,http://download.zfsonlinux.org/epel/10.N/kmod/x86_64/ --setopt=zfs-kmod-old.gpgcheck=1 --setopt=zfs-kmod-old.gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-openzfs-el-10 history undo <ID>
+   ```
+5. **junkyard:** Load the module and import the pool:
+   ```
+   sudo modprobe zfs && sudo zpool import -a
+   ```
+6. **desk:** Delete the lift branch without merging, then switch back to `main`:
+   ```
+   cd ~/git/lab && git switch main && git branch -D zfs-lift-<minor>
+   ```
+7. **desk:** Check the play agrees. Expect no changes:
+   ```
+   cd ~/git/lab/ansible && labup junkyard --check --diff
+   ```
+
+**Done when (junkyard):** `zfs version` shows matching versions and `zpool status` shows the pool ONLINE.
+
+## U2. Re-binding Clevis
+
+A BIOS update or a TPM clear changes what the TPM measures (PCR 7), so the
+TPM half of the binding stops working: the passphrase prompt stays up even
+though Tang is fine. The data is safe; the passphrase still works.
+
+1. **junkyard (console):** Type the LUKS passphrase.
+2. **desk:** Log in:
+   ```
+   ssh junkyard
+   ```
+3. **junkyard:** Find the binding's slot (the number before `: sss`):
+   ```
+   sudo clevis luks list -d /dev/nvme0n1p3
+   ```
+4. **junkyard:** Re-seal it to the current PCR 7 (replace `1` with step 3's slot). If it can't unlock the old binding, it asks for the LUKS passphrase:
+   ```
+   sudo clevis luks regen -d /dev/nvme0n1p3 -s 1
+   ```
+5. **desk:** Run the play. It changes nothing, and its unlock test proves the new binding works:
+   ```
+   labup nbde
+   ```
+6. **junkyard:** Reboot and watch the console, as in 6b.
+
+**Done when:** a reboot needs no typing again.
+
+Other cases:
+
+- **Tang moved (new host, IP or port):** the play refuses to bind over an
+  sss binding that names a different URL. Remove the old one with
+  `sudo clevis luks unbind -d /dev/nvme0n1p3 -s <slot>` (asks to confirm;
+  the passphrase slot stays), then `labup nbde`.
+- **nuc lost:** restore `/srv/tang` from nuc's Borg onto the new Tang host,
+  on the same IP and port, then `labup nbde`. Until then, type the passphrase.
+- **Rotating Tang's keys:** not planned. It means `tangd-rotate-keys` on nuc,
+  `clevis luks regen` on junkyard, then deleting the old (hidden) keys.
+
+## U3. Trouble
+
+### Locked out of SSH
+
+The play checks login three times and stops before the next risky step, so
+this should not happen. If it does:
+
+1. **junkyard (console: monitor + keyboard):** Log in as `richard` with the password. Console login doesn't use sshd. Without a monitor: Cockpit (`https://junkyard-pit.<domain>`, password login, **Terminal** page) works too, as long as Cockpit's own firewall rule and nuc's Caddy are fine. Cockpit needs `/home` mounted (without it, it gives a 500 error); use the console then.
+2. **junkyard (console):** Open SSH in the firewall until the next reload (runtime only; the saved config is unchanged):
+   ```
+   sudo firewall-cmd --add-service=ssh
+   ```
+3. **junkyard (console):** Move the hardening drop-in aside:
+   ```
+   sudo mv /etc/ssh/sshd_config.d/00-lab-hardening.conf /root/
+   ```
+4. **junkyard (console):** Reload sshd:
+   ```
+   sudo systemctl reload sshd
+   ```
+5. **desk:** Fix the cause in the repo (usually `private_ssh_authorized_keys` in lab-private, or `junkyard_fw_rich_rules`).
+6. **desk:** Run `labup junkyard --check --diff`, then `labup junkyard`. That puts the drop-in back the managed way.
+7. **junkyard (console):** Drop the runtime firewall opening:
+   ```
+   sudo firewall-cmd --reload
+   ```
+
+Steps 2 to 4 are an emergency exception to "no hand edits". Steps 6 and 7 undo them.
+
+**Done when (desk):** `ssh junkyard true` works, and `labup junkyard --check` shows no changes.
+
+### Boot stops in emergency mode
+
+Usually a mount from fstab failed. The root account is disabled, which
+blocks the normal emergency login, so the GRUB step below allows it.
+
+1. **junkyard (console):** At the GRUB menu, select the default entry and press `e`.
+2. **junkyard (console):** At the end of the line starting with `linux`, add a space and then:
+   ```
+   systemd.setenv=SYSTEMD_SULOGIN_FORCE=1
+   ```
+3. **junkyard (console):** Boot with Ctrl-x. Type the LUKS passphrase if asked. At the emergency prompt, press Enter for a root shell.
+4. **junkyard (console):** List what failed:
+   ```
+   systemctl --failed
+   ```
+5. **junkyard (console):** Check fstab. Expect `0 parse errors, 0 errors`; anything else names the bad line:
+   ```
+   findmnt --verify
+   ```
+6. **junkyard (console):** Read the log of the failed unit from step 4 (replace the name):
+   ```
+   journalctl -b -u home.mount --no-pager | tail -20
+   ```
+
+The fix depends on what step 4 to 6 show. A wrong fstab line comes from the
+play: fix it in the repo. To boot meanwhile, put `#` in front of the bad line
+(`nano /etc/fstab`) and reboot (`systemctl reboot`); the next `labup junkyard`
+puts the line back. That's an emergency exception to "no hand edits".
+
+The GRUB change in step 2 lasts for one boot only.
+
+**Done when (desk):** `ssh junkyard` works, and `labup junkyard --check`
+shows no changes.

@@ -12,7 +12,7 @@ all:
           ansible_connection: local
           ansible_python_interpreter: /usr/bin/python3
     # junkyard: DIY NAS replacing landfill. Kept out of borg_hosts until
-    # Phase 2 (see docs/runbooks/junkyard.md): borg.yml, pushover.yml and
+    # Phase 2 (see docs/junkyard/): borg.yml, pushover.yml and
     # shares.yml all run on borg_hosts.
     storage_hosts:
       hosts:
