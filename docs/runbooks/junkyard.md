@@ -28,8 +28,8 @@ shows the previous boot. The boot disk unlocks by itself (Tang on nuc + Clevis,
 long test in 10d skipped on purpose). Both are LUKS2 (`junk-a`, `junk-b`) and
 open at boot from `crypttab` with the keyfile (section 12, 2026-12-08). The
 pool `junk` exists, imports at boot, and is released at shutdown by
-zfs-dracut (section 13, 2026-12-08). Next: the dataset list, then datasets,
-NFS and the rest of section 9.
+zfs-dracut (section 13, 2026-12-08). The dataset list is decided (section 9,
+2026-12-09). Next: the datasets, NFS and the rest of section 9.
 
 **If Tang (nuc) or the TPM can't answer, the boot waits for the LUKS
 passphrase at junkyard's console** (monitor + keyboard). dnf-automatic never
@@ -612,11 +612,49 @@ the data drives: section 12. The pool: section 13.
 
   | Template | Hourly | Daily | Weekly | Monthly | For |
   |---|---|---|---|---|---|
-  | `desk-like` | 24 | 7 | 4 | 0 | Storage, Syncthing, HA (same as desk's `/home` in Snapper) |
-  | `backups` | 0 | 7 | 4 | 0 | Borg repos (they change once a night) |
-  | none | | | | | Torrent downloads in progress (snapshots would hold deleted partial files) |
+  | `desk-like` | 24 | 7 | 4 | 0 | storage, syncthing, games (same as desk's `/home` in Snapper) |
+  | `backups` | 0 | 7 | 4 | 0 | Borg repos and HA's backup tarballs (they change once a night) |
+  | none | | | | | media, bittorrent, tdarr, kiwix (see the dataset list) |
 
 - Alerts: a Pushover app "Junkyard Dawg", `vault_pushover_token_junkyard` in junkyard's vault (lab-private), sent with `pushover -a junkyard`. Used by ZED, smartd, the boot check, the hold watcher and dnf-automatic failures.
+
+### Dataset list (decided 2026-12-09)
+
+A dataset is where a property changes: snapshots, which hosts it's exported
+to, `recordsize`, the SELinux label. Every dataset draws on the whole pool (no
+fixed sizes), so splitting costs no space. Moving files **between** datasets
+is a copy and a delete, not a rename, so the boundaries are set before the
+copy from landfill. Mountpoints are `/junk/<name>`.
+
+| Dataset | Holds (from landfill) | Snapshots | Exported to |
+|---|---|---|---|
+| `junk/media` | `Storage/media/`: movies, TV, anime, YouTube, audiobooks, podcasts. `recordsize=1M` | none | techtop, deck (NFS) |
+| `junk/bittorrent` | `Storage/qbittorrent/` | none | techtop (NFS) |
+| `junk/games` | Emulation: ROMs, the front end's media, saves and save states (from Syncthing's `emulation` folder) | `desk-like` | desk (NFS) |
+| `junk/tdarr` | Tdarr's `/temp` (today `media/tdarr_workshop`), **only if it stays on the NAS** | none | deck (NFS) |
+| `junk/kiwix` | `Storage/kiwix/` | none | nuc (NFS) |
+| `junk/storage` | `archive_work_through`, `os store`, `software store` | `desk-like` | nothing yet (macbook over Samba, later) |
+| `junk/syncthing` | `universal/syncthing/` (minus `emulation`) | `desk-like` | nuc (NFS) |
+| `junk/backups/<host>` | Each host's Borg repo, plus pi4's `certs/` and techtop's `audiobookshelf_metadata/` | `backups` | nothing: Borg over SSH |
+| `junk/homeassistant` | HA's backup tarballs | `backups` | HA (NFS, from HAOS's network storage) |
+
+Why:
+
+- **media without snapshots:** Tdarr rewrites large files all the time, and
+  snapshots would keep every pre-transcode original for weeks. Media can be
+  fetched again. `recordsize=1M` suits large files read start to end.
+- **bittorrent apart from media:** qBittorrent writes in small random pieces,
+  so it keeps the default `recordsize`; snapshots would hold deleted partial
+  files. The *arr containers mount `/downloads` and the media folders as
+  separate bind mounts, so imports are already copies (no hardlinks across
+  mounts): the split changes nothing for them. The paths each container sees
+  stay the same.
+- **games on its own:** only desk uses it (the emulation front end), so only
+  desk gets the export. The saves need snapshots, which media doesn't have.
+  ROMs and scraped images rarely change, so the snapshots stay small. The saves
+  leave Syncthing: only desk ever used that folder.
+- **homeassistant on the `backups` template:** it holds nightly tarballs, not
+  live data.
 
 ### Drives: install and burn-in
 
@@ -673,7 +711,7 @@ days, both drives at once).
 - Copying `Storage` (5.3 TB, about 15 h at gigabit).
 - Moving Home Assistant's backups and the macbook Finder mounts.
 - Syncthing data destination (see the NAS access plan in lab-private).
-- The dataset list itself (proposed: `junk/storage`, `junk/storage/downloads` with no snapshots, `junk/backups/<host>`, `junk/homeassistant`, `junk/syncthing`).
+- `junk/tdarr`: Tdarr's `/temp` may move to local storage instead (lab to-do: look at how the flows use it first). Not created until that's settled.
 
 ---
 
@@ -1272,7 +1310,7 @@ section 12, never on the raw drives: ZFS must only ever see
 | `normalization=formD` | inherited | Unicode names as macOS sends them over SMB. **Only settable at creation**; turns on `utf8only` too |
 | `canmount=off` | pool root only | Nothing lives in the pool root, only in datasets under `/junk` |
 
-The datasets themselves come later: their list is still open (section 9).
+The datasets themselves come later: their list is in section 9.
 
 The pool records the hostid (`junkyard_hostid` in the play): a different one
 on import means `zpool import -f`. Step 2 checks it.
@@ -1444,6 +1482,6 @@ one finished at 18 s, after the unlocks. Boot time:
 
 The initrd's extra 0.9 s is most likely the `zfs` module, which zfs-dracut
 now loads there. Next
-(section 9): the dataset list, then datasets and their SELinux labels, the
+(section 9): the datasets (list decided 2026-12-09) and their SELinux labels, the
 scrub timer, ZED and smartd alerts, and the boot check extended to the pool,
 in the play.
