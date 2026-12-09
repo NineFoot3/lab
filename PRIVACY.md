@@ -26,6 +26,11 @@ skips everything.
 Renovate commits and merges on Forgejo, where no local hook runs. Those commits reach this
 mirror only through my own push of `main`, which the pre-push hook scans commit by commit.
 
+Forgejo writes its own commits for some merge styles, and their messages carry a
+`Reviewed-on:` link to the private server. So the repo only allows merges that write no
+commit message of Forgejo's: "Rebase then fast-forward" (the default) and "Fast-forward
+only", and Renovate automerges by fast-forward.
+
 CI adds one more check on every push: no `vault.yml` may exist in this repo, encrypted or not.
 
 ## Testing

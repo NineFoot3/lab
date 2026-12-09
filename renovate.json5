@@ -48,6 +48,10 @@
   "semanticCommits": "disabled",
   // Every update waits for approval on the Dependency Dashboard, unless a rule below says otherwise
   "dependencyDashboardApproval": true,
+  // Automerge by fast-forward: the commit that lands is Renovate's own, already scanned.
+  // A merge or squash commit written by Forgejo carries a "Reviewed-on:" URL with the
+  // private domain, which the pre-push hook then blocks from GitHub.
+  "automergeStrategy": "fast-forward",
   "packageRules": [
     // Short titles on the Dependency Dashboard, PRs and commits: "mealie: v3.31.0".
     // Image path cut to its last part, linuxserver -ls build number dropped, majors marked.
