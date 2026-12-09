@@ -50,6 +50,7 @@ reboots.
 11. [Network-bound unlock (Tang + Clevis)](#11-network-bound-unlock-tang--clevis)
 12. [Data drives: LUKS2](#12-data-drives-luks2)
 13. [The pool](#13-the-pool)
+14. [Datasets](#14-datasets)
 
 ---
 
@@ -1485,3 +1486,99 @@ now loads there. Next
 (section 9): the datasets (list decided 2026-12-09) and their SELinux labels, the
 scrub timer, ZED and smartd alerts, and the boot check extended to the pool,
 in the play.
+
+---
+
+## 14. Datasets
+
+The datasets from section 9's list, made by the play (`junkyard.yml`,
+"Datasets"). Not `junk/tdarr`: that waits until Tdarr's `/temp` is settled.
+No data moves here and nothing is exported yet: this only makes the empty
+datasets.
+
+| Part | What the play does |
+|---|---|
+| Pool root | `setuid=off`, `devices=off`, inherited by every dataset: nothing on a data share should run as another user or act as a device |
+| Datasets | `junk/<name>`, mounted at `/junk/<name>`; `recordsize=1M` on `media` only |
+| Mounted check | Stops the play if a dataset isn't mounted, so the next tasks can't write into `/junk` on the root disk instead |
+| SELinux | `/junk(/.*)?` labeled `public_content_rw_t`, the type for files that sharing services read and write. Left alone, `/junk` would be `etc_runtime_t` and each dataset `default_t` |
+| Top folders | Owned by 1000:1000, mode 0755 (NFS squashes every write to 1000). `backups/<host>`: root, 0700, until Borg moves (the owner is decided then) |
+| Relabel | `restorecon -R /junk`, only when the rule or a dataset is new |
+
+Removing a dataset from the list never destroys it; that's only by hand.
+Snapshots (sanoid) come later; each entry already names its template.
+
+### 14a. Create
+
+The play refuses to run from 04:00 to 05:59.
+
+1. **desk:** Dry run:
+   ```
+   labup junkyard --check --diff
+   ```
+   Expect changes only in the new tasks: `Pool root properties`, `Datasets`
+   (13 entries), `SELinux label for the pool's files`, and the top folders
+   (shown as created: the datasets don't exist yet in a dry run, and
+   nothing is written). `Every dataset is mounted` and `Apply the label`
+   are skipped in a dry run. If anything else shows a change, **stop**.
+2. **desk:** The real run:
+   ```
+   labup junkyard
+   ```
+
+### 14b. Check
+
+1. **junkyard:** Every dataset. Expect `junk` with `MOUNTED no` (the pool
+   root, `canmount=off`) and 13 datasets with `yes`; `RECSIZE 1M` on
+   `junk/media` only, 128K elsewhere; `SETUID` and `DEVICES` `off` everywhere:
+   ```
+   zfs list -r -o name,mounted,mountpoint,recordsize,setuid,devices junk
+   ```
+2. **junkyard:** The top folders. Expect `public_content_rw_t` on every
+   line; `richard richard` and `drwxr-xr-x` on the shared ones; `root root` and
+   `drwx------` on the five under `backups/`:
+   ```
+   ls -ldZ /junk /junk/* /junk/backups/*
+   ```
+3. **junkyard:** A folder really is the dataset, not the root disk. Expect
+   `junk/games` in the `Filesystem` column:
+   ```
+   df -h /junk/games
+   ```
+4. **junkyard:** Write a test file as yourself (no `sudo`):
+   ```
+   touch /junk/games/write-test
+   ```
+5. **junkyard:** Check its owner and label. Expect `richard richard` and
+   `public_content_rw_t` (a new file takes the folder's label):
+   ```
+   ls -lZ /junk/games/write-test
+   ```
+6. **junkyard:** Remove it:
+   ```
+   rm /junk/games/write-test
+   ```
+
+### 14c. Reboot test
+
+The datasets mount at boot from `zfs-mount.service`, after the import.
+
+1. **junkyard:** Reboot:
+   ```
+   sudo systemctl reboot
+   ```
+2. **desk:** Log in once it's back:
+   ```
+   ssh junkyard
+   ```
+3. **junkyard:** Expect the same 13 datasets with `MOUNTED yes`:
+   ```
+   zfs list -r -o name,mounted junk
+   ```
+4. **junkyard:** Check nothing failed. Expect `0 loaded units listed`:
+   ```
+   systemctl --failed
+   ```
+
+**Done when:** all 13 datasets are mounted after a reboot, with the label and
+owners from 14b.

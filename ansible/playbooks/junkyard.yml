@@ -5,7 +5,8 @@
 # hold and pinned boot kernel, the ZFS hostid, Pushover alerts (boot check,
 # kmod watcher, failed units), authorized_keys, SSH hardening, /home and
 # /tmp mount options, the home LV size, the data drives in crypttab,
-# zfs-dracut (releases the pool at shutdown), Cockpit, node-exporter, firewalld.
+# zfs-dracut (releases the pool at shutdown), the pool's datasets with their
+# SELinux label and folder owners, Cockpit, node-exporter, firewalld.
 #
 #   labup junkyard --check --diff
 #   labup junkyard
@@ -26,7 +27,7 @@
 #     (runbook). This play only checks they're there.
 #   - The data drives' LUKS2 setup and keyfile: by hand (runbook section 12).
 #     This play only checks the keyfile and writes the crypttab lines.
-#   - The ZFS pool: by hand (runbook).
+#   - The ZFS pool: by hand (runbook). Its datasets are here (section 14).
 #   - Unlocking the boot disk (Tang on nuc + Clevis): nbde.yml.
 #   - etckeeper (etckeeper.yml) and the motd (motd.yml).
 #   - The persistent journal (journal.yml).
@@ -111,6 +112,32 @@
     junkyard_data_luks:
       - { name: junk-a, uuid: 5217e9aa-1645-405f-95c0-33496507d48f }
       - { name: junk-b, uuid: 7e4c068f-c3a4-4e11-a3ca-3c103d40b277 }
+
+    # The pool's datasets (runbook section 9, "Dataset list"; created in
+    # section 14). Each mounts at /junk/<name>. props: ZFS properties set on
+    # that dataset only. owner/mode: its top folder. NFS squashes every write
+    # to 1000:1000, so shared datasets belong to 1000; backups/<host> stays
+    # root-only until Borg moves (its owner is decided then). snapshots: the
+    # sanoid template, for when sanoid is in (nothing reads it yet).
+    # Removing an entry here never destroys a dataset: that's by hand.
+    junkyard_pool: junk
+    junkyard_pool_props:
+      setuid: "off"
+      devices: "off"
+    junkyard_datasets:
+      - { name: media, props: { recordsize: 1M }, owner: 1000, mode: "0755", snapshots: none }
+      - { name: bittorrent, owner: 1000, mode: "0755", snapshots: none }
+      - { name: games, owner: 1000, mode: "0755", snapshots: desk-like }
+      - { name: kiwix, owner: 1000, mode: "0755", snapshots: none }
+      - { name: storage, owner: 1000, mode: "0755", snapshots: desk-like }
+      - { name: syncthing, owner: 1000, mode: "0755", snapshots: desk-like }
+      - { name: homeassistant, owner: 1000, mode: "0755", snapshots: backups }
+      - { name: backups, owner: 0, mode: "0755", snapshots: none }
+      - { name: backups/nuc, owner: 0, mode: "0700", snapshots: backups }
+      - { name: backups/pi4, owner: 0, mode: "0700", snapshots: backups }
+      - { name: backups/techtop, owner: 0, mode: "0700", snapshots: backups }
+      - { name: backups/deck, owner: 0, mode: "0700", snapshots: backups }
+      - { name: backups/desk, owner: 0, mode: "0700", snapshots: backups }
 
     # SSH from the LAN and WireGuard; Cockpit (via nuc's Caddy) and
     # node-exporter (nuc's Prometheus) from nuc only. Strings must match
@@ -741,6 +768,75 @@
         quiet: true
       when: not ansible_check_mode
       tags: [zfs_upgrade]
+
+    # ---------- Datasets ----------
+    # The pool itself is made by hand (runbook 13); its datasets are here.
+    # setuid and devices off on the pool root, inherited by every dataset:
+    # nothing on a data share should run as another user or be a device node.
+    - name: Pool root properties (inherited)
+      community.general.zfs:
+        name: "{{ junkyard_pool }}"
+        state: present
+        extra_zfs_properties: "{{ junkyard_pool_props }}"
+
+    - name: Datasets
+      community.general.zfs:
+        name: "{{ junkyard_pool }}/{{ item.name }}"
+        state: present
+        extra_zfs_properties: "{{ item.props | default({}) }}"
+      loop: "{{ junkyard_datasets }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: junkyard_datasets_made
+
+    # The folder tasks below must never run on an unmounted dataset: they
+    # would create /junk/<name> on the root disk instead.
+    - name: Read which datasets are mounted
+      ansible.builtin.command: zfs list -H -r -o name,mounted {{ junkyard_pool }}
+      register: junkyard_mounted
+      changed_when: false
+      check_mode: false
+
+    - name: Every dataset is mounted
+      ansible.builtin.assert:
+        that: "(junkyard_pool ~ '/' ~ item.name ~ ' yes') in (junkyard_mounted.stdout_lines | map('split') | map('join', ' '))"
+        fail_msg: "{{ junkyard_pool }}/{{ item.name }} isn't mounted. Check: zfs list -r {{ junkyard_pool }}"
+        quiet: true
+      loop: "{{ junkyard_datasets }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: not ansible_check_mode
+
+    # Left alone, /junk would be etc_runtime_t and each dataset default_t:
+    # neither was chosen by anyone. public_content_rw_t is SELinux's type
+    # for files that file-sharing services may read and write. NFS (the
+    # kernel's nfsd) exports any type while nfs_export_all_rw is on (RHEL's
+    # default); Samba, when it comes, needs its own boolean or label.
+    - name: SELinux label for the pool's files
+      community.general.sefcontext:
+        target: "/{{ junkyard_pool }}(/.*)?"
+        setype: public_content_rw_t
+        state: present
+      register: junkyard_pool_fcontext
+
+    - name: Owner and mode of each dataset's top folder
+      ansible.builtin.file:
+        path: "/{{ junkyard_pool }}/{{ item.name }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "{{ item.mode }}"
+      loop: "{{ junkyard_datasets }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # Only when the rule or a dataset is new: on a full pool, a recursive
+    # relabel walks every file.
+    - name: Apply the label  # noqa: no-handler
+      ansible.builtin.command: restorecon -R -v /{{ junkyard_pool }}
+      register: junkyard_restorecon
+      changed_when: junkyard_restorecon.stdout | length > 0
+      when: junkyard_pool_fcontext is changed or junkyard_datasets_made is changed
 
     # fstab only (state: present); the new options apply at the next boot.
     # Remounting live isn't safe here: /home moves to a new LV by hand
