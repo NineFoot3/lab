@@ -186,7 +186,7 @@
     - name: watcharr
       community.docker.docker_container:
         name: watcharr
-        image: ghcr.io/sbondco/watcharr:v4.4.0
+        image: ghcr.io/sbondco/watcharr:v4.5.1
         hostname: watcharr
         memory: 6g
         ports:
