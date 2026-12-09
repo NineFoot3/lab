@@ -27,9 +27,9 @@ shows the previous boot. The boot disk unlocks by itself (Tang on nuc + Clevis,
 (SMART long test and a `badblocks` write + read pass, both clean, 2026-12; the second
 long test in 10d skipped on purpose). Both are LUKS2 (`junk-a`, `junk-b`) and
 open at boot from `crypttab` with the keyfile (section 12, 2026-12-08). The
-pool `junk` exists and imports at boot (section 13, 2026-12-08). Next: zfs-dracut
-so a shutdown releases the pool (13d; until then a reboot hangs for about 10
-minutes), then datasets, NFS and the rest of section 9.
+pool `junk` exists, imports at boot, and is released at shutdown by
+zfs-dracut (section 13, 2026-12-08). Next: the dataset list, then datasets,
+NFS and the rest of section 9.
 
 **If Tang (nuc) or the TPM can't answer, the boot waits for the LUKS
 passphrase at junkyard's console** (monitor + keyboard). dnf-automatic never
@@ -1360,7 +1360,7 @@ on import means `zpool import -f`. Step 2 checks it.
 The first run of 13c (2026-12-08) imported fine, but the **shutdown** before
 it hung: dracut kept trying to close `junk-a` and `junk-b` while ZFS still
 held them, until the hardware watchdog reset the box after 10 minutes. 13d
-fixes that. Until it's done, expect every reboot to take about 10 minutes.
+fixes that (done the same day).
 
 ### 13d. Releasing the pool at shutdown (zfs-dracut)
 
@@ -1430,7 +1430,20 @@ pinned to the installed `zfs` version, and upgraded with it by a hold lift.
     ```
 
 **Done when:** a reboot takes seconds to shut down, the pool is `ONLINE`
-afterwards, and the boot time hasn't grown. Next
+afterwards, and the boot time hasn't grown.
+
+Result (2026-12-08): the last shutdown step took a few seconds (journal stop
+to the next kernel: 15 s, about 10 s of it firmware and GRUB; the hung one
+was about 7 minutes). Both imports were skipped in the initramfs and the real
+one finished at 18 s, after the unlocks. Boot time:
+
+| | firmware | loader | kernel | initrd | userspace | total |
+|---|---|---|---|---|---|---|
+| Before zfs-dracut | 7.7 s | 2.5 s | 0.8 s | 7.0 s | 11.1 s | 29.2 s |
+| After | 7.7 s | 2.5 s | 0.8 s | 7.9 s | 10.5 s | 29.4 s |
+
+The initrd's extra 0.9 s is most likely the `zfs` module, which zfs-dracut
+now loads there. Next
 (section 9): the dataset list, then datasets and their SELinux labels, the
 scrub timer, ZED and smartd alerts, and the boot check extended to the pool,
 in the play.
