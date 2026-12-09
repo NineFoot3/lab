@@ -27,7 +27,7 @@ shows the previous boot. The boot disk unlocks by itself (Tang on nuc + Clevis,
 (SMART long test and a `badblocks` write + read pass, both clean, 2026-12; the second
 long test in 10d skipped on purpose). Both are LUKS2 (`junk-a`, `junk-b`) and
 open at boot from `crypttab` with the keyfile (section 12, 2026-12-08). Next:
-the pool `junk` (section 13), then datasets, Samba and the rest of section 9.
+the pool `junk` (section 13), then datasets, NFS and the rest of section 9.
 
 **If Tang (nuc) or the TPM can't answer, the boot waits for the LUKS
 passphrase at junkyard's console** (monitor + keyboard). dnf-automatic never
@@ -604,8 +604,8 @@ the data drives: section 12. The pool: section 13.
   - What it protects: a box carried out of the house can't reach Tang, so nothing unlocks. A disk or a copy without this board's TPM won't unlock even with Tang's keys (they're in nuc's Borg backups). What it doesn't: someone on the LAN with the whole box (Secure Boot is off, so PCR 7 doesn't detect a changed boot chain), or someone who takes nuc and junkyard together.
   - When nuc is down at boot, junkyard waits at the passphrase prompt. Clevis keeps retrying, so it unlocks once Tang is back; or type the passphrase at the console.
   - Re-binding after a BIOS update, a CMOS reset or a TPM clear (PCR 7 changes): boot with the passphrase, then `clevis luks regen` (section 11d).
-- Pool options: `ashift=12`, `autoexpand=on`; `compression=lz4`, `atime=off`, `xattr=sa` (SELinux labels live in xattrs), `acltype=posixacl`, `dnodesize=auto`, `normalization=formD` (macOS SMB clients; only settable at creation), `canmount=off` on the pool root (data only in child datasets).
-- The pool's datasets get SELinux file contexts with `semanage fcontext` (Samba needs `samba_share_t`). The pool root would otherwise be `default_t`.
+- Pool options: `ashift=12`, `autoexpand=on`; `compression=lz4`, `atime=off`, `xattr=sa` (SELinux labels live in xattrs), `acltype=posixacl`, `dnodesize=auto`, `normalization=formD` (macOS clients over SMB; only settable at creation), `canmount=off` on the pool root (data only in child datasets).
+- The pool's datasets get SELinux file contexts with `semanage fcontext`. The pool root would otherwise be `default_t`. NFS exports work with RHEL's defaults (`nfs_export_all_rw` is on); Samba, when it comes, needs `samba_share_t`, or `public_content_rw_t` on a dataset both serve. Decided with the dataset list.
 - Snapshots: sanoid, installed from a pinned upstream tag (not packaged in EPEL 10 or Fedora). Templates per dataset:
 
   | Template | Hourly | Daily | Weekly | Monthly | For |
@@ -630,12 +630,17 @@ days, both drives at once).
 - ZED: `zed.rc` template. `ZED_EMAIL_PROG` points at `/usr/local/bin/pushover` (`-a junkyard`), so the token stays in `/etc/pushover.conf`. `ZED_NOTIFY_VERBOSE=1`, so scrub results are reported too.
 - smartd: `smartd.conf` with daily short tests and monthly long tests (about a day each on 16 TB, the two disks on different days, not during the scrub), plus an `-M exec` Pushover hook. smartd runs confined (`fsdaemon_t`), so expect SELinux denials for the hook: test it, then ship a small reviewed policy module.
 - The boot check (Phase 1: pinned kernel, `zfs` loads) also checks the pool imported.
-- Samba: implements the NAS access plan (`docs/nas-access-plan.md` in lab-private) without DSM ACLs:
-  - A Linux user per client (`svc-nuc` and so on), each with `valid users` on its own backup folder.
-  - Passwords come from the per-host vaults.
-  - Shares keep landfill's names, so `shares.yml` mainly changes `shares_nas_ip`.
-  - The NAS-ownership rule (every client writes as one Synology account) gets rewritten.
-- firewalld: 445/tcp from the LAN and WireGuard.
+- File sharing (decided 2026-12-08): **NFS v4.2** for the Linux hosts, not SMB. landfill stays on SMB, unchanged; clients mount both during the move, one folder at a time.
+  - Why: NFS passes the real uid through, so ownership is Linux's own. Over SMB the server only sees an account, so every client mount has to fake the owner (`uid=1000,gid=1000` in `shares.yml`) and every file on landfill belongs to one Synology account. NFSv4 also has locking built into the protocol (leases, so a dead client's locks expire), not SMB's oplocks (which landfill has turned off) or NFSv3's separate `lockd`.
+  - The weak spot: NFS believes the uid the client claims. So each dataset is exported only to the hosts that use it (by IP), with `all_squash,anonuid=1000,anongid=1000`: every write, root's included, lands as 1000:1000. The same "everything is 1000" rule as today, enforced by the server.
+  - NFSv4 only: 2049/tcp, no rpcbind and no v3. Clients use `hard` mounts (they wait out a junkyard restart instead of erroring). `shares.yml` gets NFS lines next to the CIFS ones.
+  - **Never a database on a share**, NFS or SMB: SQLite needs local locks and shared memory. App data stays in `/srv/containers` on each host, as today.
+  - Plain on the LAN, no Kerberos or TLS, the same as SMB to landfill today. Revisit if junkyard ever serves anything beyond the LAN and WireGuard.
+  - Per-host isolation from the NAS access plan (`docs/nas-access-plan.md` in lab-private) comes from the per-IP exports and from Borg over SSH (below), not from SMB accounts.
+  - Before qBittorrent's downloads move to junkyard: Settings → Advanced → Disk IO type **POSIX-compliant** (by hand, in its web UI). qBittorrent 5's default memory-maps files, which does badly on any network share.
+  - Samba on junkyard: only for the macbook, later, no rush.
+  - The NAS-ownership rule in lab's CLAUDE.md gets rewritten when the first host moves.
+- firewalld: 2049/tcp only from the hosts with exports. 445/tcp for the macbook, when Samba comes.
 
 ### Borg: moving the repos from landfill (recommendation)
 
@@ -1253,7 +1258,7 @@ section 12, never on the raw drives: ZFS must only ever see
 | `compression=lz4` | every dataset (inherited) | Cheap, skips data that doesn't compress |
 | `atime=off` | inherited | No write on every read |
 | `xattr=sa` | inherited | Extended attributes in the file's own metadata; SELinux labels are xattrs |
-| `acltype=posixacl` | inherited | POSIX ACLs, for Samba |
+| `acltype=posixacl` | inherited | POSIX ACLs, for NFS and Samba |
 | `dnodesize=auto` | inherited | Room for those attributes, used with `xattr=sa` |
 | `normalization=formD` | inherited | Unicode names as macOS sends them over SMB. **Only settable at creation**; turns on `utf8only` too |
 | `canmount=off` | pool root only | Nothing lives in the pool root, only in datasets under `/junk` |
