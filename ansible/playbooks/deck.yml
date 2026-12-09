@@ -90,7 +90,7 @@
     - name: tdarr
       community.docker.docker_container:
         name: tdarr
-        image: ghcr.io/haveagitgat/tdarr:3.11.00
+        image: ghcr.io/haveagitgat/tdarr:3.12.00
         hostname: tdarr
         cpus: 1
         memory: 2g
