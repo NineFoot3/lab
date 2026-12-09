@@ -673,6 +673,17 @@
         disable_excludes: main
       register: junkyard_zfs_dracut
 
+    - name: Drop-in folders for the import services
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}.d"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - zfs-import-cache.service
+        - zfs-import-scan.service
+
     - name: Skip the pool import inside the initramfs
       ansible.builtin.copy:
         dest: "/etc/systemd/system/{{ item }}.d/lab-not-in-initrd.conf"

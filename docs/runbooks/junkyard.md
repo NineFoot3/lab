@@ -1391,7 +1391,7 @@ pinned to the installed `zfs` version, and upgraded with it by a hold lift.
    ```
    cd ~/git/lab/ansible
    ```
-3. **desk:** Dry run. Expect `changed` for `zfs-dracut, the same version as zfs`, `Skip the pool import inside the initramfs` (both files) and `Reload systemd after the drop-ins`, and nothing else:
+3. **desk:** Dry run. Expect `changed` for `zfs-dracut, the same version as zfs`, `Drop-in folders for the import services` and `Skip the pool import inside the initramfs` (two each) and `Reload systemd after the drop-ins`, and nothing else:
    ```
    labup junkyard --check --diff
    ```
