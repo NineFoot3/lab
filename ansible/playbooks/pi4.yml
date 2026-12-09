@@ -22,7 +22,7 @@
     - name: ntfy
       community.docker.docker_container:
         name: ntfy
-        image: binwiederhier/ntfy:v2.38.3
+        image: binwiederhier/ntfy:v2.38.4
         hostname: ntfy
         cpus: 0.25
         memory: 256m
