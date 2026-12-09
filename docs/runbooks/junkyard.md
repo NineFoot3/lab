@@ -28,8 +28,9 @@ shows the previous boot. The boot disk unlocks by itself (Tang on nuc + Clevis,
 long test in 10d skipped on purpose). Both are LUKS2 (`junk-a`, `junk-b`) and
 open at boot from `crypttab` with the keyfile (section 12, 2026-12-08). The
 pool `junk` exists, imports at boot, and is released at shutdown by
-zfs-dracut (section 13, 2026-12-08). The dataset list is decided (section 9,
-2026-12-09). Next: the datasets, NFS and the rest of section 9.
+zfs-dracut (section 13, 2026-12-08). Its 13 datasets exist, with their
+SELinux label and owners, and mount at boot (section 14, 2026-12-09). Next:
+NFS, snapshots and the rest of section 9.
 
 **If Tang (nuc) or the TPM can't answer, the boot waits for the LUKS
 passphrase at junkyard's console** (monitor + keyboard). dnf-automatic never
@@ -706,6 +707,7 @@ days, both drives at once).
 
 ### Still open
 
+- Slow unlock, 2026-12-09 (the 14c reboot): the boot disk unlocked by itself, but after about 2 min 20 s instead of the usual 5 s. Clevis's first request after link-up (Edge still set on the port) never reached Tang: nuc's journal shows only the successful one, 136 s later. Clevis's request has no timeout of its own, so one lost packet costs over 2 minutes. Not seen on the three boots before. If it happens again: on nuc, `sudo tcpdump -ni any port 7500` during the reboot shows whether the request reaches nuc at all (network vs nuc's firewall); then look at a timeout for Clevis in the initramfs.
 - Tang-down boot test (section 11c): not run yet. Shows whether Clevis keeps retrying for minutes when nuc comes up after junkyard (after a power cut), or whether that means typing the passphrase at the console.
 - kdump with the encrypted root: test with a deliberate crash (`echo c > /proc/sysrq-trigger`) once Clevis is bound; check a dump lands in `/var/crash` and the box reboots by itself.
 - Backing up junkyard itself (plan, 2026-12-06): build the framework first, then move data from landfill to junkyard bit by bit. Once landfill is no longer used, pull both its drives, e-waste the failing one, put the other into junkyard, give it a full burn-in (section 10), and only then make it the offline backup. Until then, landfill still holds the data.
@@ -1483,7 +1485,7 @@ one finished at 18 s, after the unlocks. Boot time:
 
 The initrd's extra 0.9 s is most likely the `zfs` module, which zfs-dracut
 now loads there. Next
-(section 9): the datasets (list decided 2026-12-09) and their SELinux labels, the
+(section 9): the datasets (done: section 14), the
 scrub timer, ZED and smartd alerts, and the boot check extended to the pool,
 in the play.
 
@@ -1582,3 +1584,5 @@ The datasets mount at boot from `zfs-mount.service`, after the import.
 
 **Done when:** all 13 datasets are mounted after a reboot, with the label and
 owners from 14b.
+
+**Done 2026-12-09:** all 13 mounted after the reboot, no failed units.
