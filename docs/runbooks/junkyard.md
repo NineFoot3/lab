@@ -26,8 +26,10 @@ shows the previous boot. The boot disk unlocks by itself (Tang on nuc + Clevis,
 `nbde.yml`, section 11). The data drives are installed and passed burn-in
 (SMART long test and a `badblocks` write + read pass, both clean, 2026-12; the second
 long test in 10d skipped on purpose). Both are LUKS2 (`junk-a`, `junk-b`) and
-open at boot from `crypttab` with the keyfile (section 12, 2026-12-08). Next:
-the pool `junk` (section 13), then datasets, NFS and the rest of section 9.
+open at boot from `crypttab` with the keyfile (section 12, 2026-12-08). The
+pool `junk` exists and imports at boot (section 13, 2026-12-08). Next: zfs-dracut
+so a shutdown releases the pool (13d; until then a reboot hangs for about 10
+minutes), then datasets, NFS and the rest of section 9.
 
 **If Tang (nuc) or the TPM can't answer, the boot waits for the LUKS
 passphrase at junkyard's console** (monitor + keyboard). dnf-automatic never
@@ -629,6 +631,7 @@ days, both drives at once).
 - Scrub: OpenZFS's `zfs-scrub-monthly@junk.timer`, with a drop-in moving it to the 1st of the month at 10:00, clear of 04:00 to 05:59.
 - ZED: `zed.rc` template. `ZED_EMAIL_PROG` points at `/usr/local/bin/pushover` (`-a junkyard`), so the token stays in `/etc/pushover.conf`. `ZED_NOTIFY_VERBOSE=1`, so scrub results are reported too.
 - smartd: `smartd.conf` with daily short tests and monthly long tests (about a day each on 16 TB, the two disks on different days, not during the scrub), plus an `-M exec` Pushover hook. smartd runs confined (`fsdaemon_t`), so expect SELinux denials for the hook: test it, then ship a small reviewed policy module.
+- zfs-dracut releases the pool at the end of a shutdown (section 13d, in the play).
 - The boot check (Phase 1: pinned kernel, `zfs` loads) also checks the pool imported.
 - File sharing (decided 2026-12-08): **NFS v4.2** for the Linux hosts, not SMB. landfill stays on SMB, unchanged; clients mount both during the move, one folder at a time.
   - Why: NFS passes the real uid through, so ownership is Linux's own. Over SMB the server only sees an account, so every client mount has to fake the owner (`uid=1000,gid=1000` in `shares.yml`) and every file on landfill belongs to one Synology account. NFSv4 also has locking built into the protocol (leases, so a dead client's locks expire), not SMB's oplocks (which landfill has turned off) or NFSv3's separate `lockd`.
@@ -1352,7 +1355,82 @@ on import means `zpool import -f`. Step 2 checks it.
    systemctl --failed
    ```
 
-**Done when:** the pool is `ONLINE` after a reboot without any typing. Next
+**Done when:** the pool is `ONLINE` after a reboot without any typing.
+
+The first run of 13c (2026-12-08) imported fine, but the **shutdown** before
+it hung: dracut kept trying to close `junk-a` and `junk-b` while ZFS still
+held them, until the hardware watchdog reset the box after 10 minutes. 13d
+fixes that. Until it's done, expect every reboot to take about 10 minutes.
+
+### 13d. Releasing the pool at shutdown (zfs-dracut)
+
+What happens at the end of a shutdown, top to bottom: ZFS has to let go of
+`junk-a` and `junk-b` before LUKS can close them. Nothing tells it to: a
+normal shutdown never exports a pool, because an export also removes it from
+`/etc/zfs/zpool.cache`, and the next boot wouldn't import it. So the close
+fails with "Device or resource busy" and dracut retries until the watchdog
+resets the box.
+
+The fix is OpenZFS's own package, `zfs-dracut`. It adds one step to dracut's
+last stage, after root is unmounted: `zpool export -aF`. The `-F` lets go of
+the drives without writing anything: the disks and the cache file stay as they
+are, so the next boot imports as usual.
+
+The rest of the package is for ZFS on root and does nothing here, except that
+it puts the two pool-import services into the initramfs. The drives are still
+locked at that point, so a drop-in skips them there (`/etc/initrd-release`
+only exists inside the initramfs); after the switch to the real root they run
+as before. All of it is in `junkyard.yml` ("Releasing the pool at shutdown"),
+pinned to the installed `zfs` version, and upgraded with it by a hold lift.
+
+1. **junkyard:** Note the boot time now (the `initrd` figure; 8.5 s in section 11):
+   ```
+   systemd-analyze
+   ```
+2. **desk:** Go to the repo:
+   ```
+   cd ~/git/lab/ansible
+   ```
+3. **desk:** Dry run. Expect `changed` for `zfs-dracut, the same version as zfs`, `Skip the pool import inside the initramfs` (both files) and `Reload systemd after the drop-ins`, and nothing else:
+   ```
+   labup junkyard --check --diff
+   ```
+4. **desk:** Apply it. Expect `Rebuild every initramfs` changed, then `The initramfs releases the pool, has Clevis, and no keyfile` ok:
+   ```
+   labup junkyard
+   ```
+5. **desk:** Run it again. Expect `changed=0`:
+   ```
+   labup junkyard
+   ```
+6. **junkyard:** Reboot:
+   ```
+   sudo systemctl reboot
+   ```
+7. **junkyard (console):** Watch the shutdown. It should finish within seconds, with no repeating `Disassembling device-mapper devices` lines. Then the boot disk unlocks by itself as usual. If the lines repeat again, let the watchdog reset it, and don't reboot again until it's looked at.
+8. **desk:** Log in:
+   ```
+   ssh junkyard
+   ```
+9. **junkyard:** Check the pool came back, `ONLINE` with both drives:
+   ```
+   zpool status junk
+   ```
+10. **junkyard:** Check the import. Expect it skipped inside the initramfs (`unmet condition check (ConditionPathExists=!/etc/initrd-release)`), if it shows there at all, and then `Starting` and `Finished` after the drives unlock:
+    ```
+    journalctl -b -o short-monotonic -u zfs-import-cache.service
+    ```
+11. **junkyard:** Compare the boot time with step 1. The `initrd` figure should be about the same:
+    ```
+    systemd-analyze
+    ```
+12. **junkyard:** Check nothing failed. Expect `0 loaded units listed`:
+    ```
+    systemctl --failed
+    ```
+
+**Done when:** a reboot takes seconds to shut down, the pool is `ONLINE`
+afterwards, and the boot time hasn't grown. Next
 (section 9): the dataset list, then datasets and their SELinux labels, the
 scrub timer, ZED and smartd alerts, and the boot check extended to the pool,
 in the play.
