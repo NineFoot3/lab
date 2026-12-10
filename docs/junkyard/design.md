@@ -224,11 +224,11 @@ are set before the copy from landfill. Mountpoints are `/junk/<name>`.
 |---|---|---|---|
 | `junk/media` | `Storage/media/`: movies, TV, anime, YouTube, audiobooks, podcasts. `recordsize=1M` | none | techtop, deck (NFS) |
 | `junk/bittorrent` | `Storage/qbittorrent/` | none | techtop (NFS) |
-| `junk/games` | Emulation: ROMs, the front end's media, saves and save states (from Syncthing's `emulation` folder) | `desk-like` | desk (NFS) |
+| `junk/games` | Emulation: ROMs, the front end's media, saves and save states (from Syncthing's `emulation` folder) | `standard` | desk (NFS) |
 | `junk/tdarr` | Tdarr's `/temp` (today `media/tdarr_workshop`), **only if it stays on the NAS** | none | deck (NFS) |
 | `junk/kiwix` | `Storage/kiwix/` | none | nuc (NFS) |
-| `junk/storage` | `archive_work_through`, `os store`, `software store` | `desk-like` | nothing yet (macbook over Samba, later) |
-| `junk/syncthing` | `universal/syncthing/` (minus `emulation`) | `desk-like` | nuc (NFS) |
+| `junk/storage` | `archive_work_through`, `os store`, `software store` | `standard` | nothing yet (macbook over Samba, later) |
+| `junk/syncthing` | `universal/syncthing/` (minus `emulation`) | `standard` | nuc (NFS) |
 | `junk/backups/<host>` | Each host's Borg repo, plus pi4's `certs/` and techtop's `audiobookshelf_metadata/` | `backups` | nothing: Borg over SSH |
 | `junk/homeassistant` | HA's backup tarballs | `backups` | HA (NFS, from HAOS's network storage) |
 
@@ -265,14 +265,23 @@ Removing a dataset from the play's list never destroys it; that's only by hand.
 
 ## Snapshots
 
-sanoid, installed from a pinned upstream tag (it isn't packaged in EPEL 10 or
-Fedora). Templates per dataset:
+**sanoid** decides when to take snapshots and when to delete them. ZFS itself
+only takes one when told (`zfs snapshot`) and never deletes one on its own.
+sanoid is to ZFS what Snapper's timeline is to btrfs.
 
 | Template | Hourly | Daily | Weekly | Monthly | For |
 |---|---|---|---|---|---|
-| `desk-like` | 24 | 7 | 4 | 0 | storage, syncthing, games (same as desk's `/home` in Snapper) |
+| `standard` | 24 | 7 | 4 | 0 | storage, syncthing, games (the same counts as desk's `/home` in Snapper) |
 | `backups` | 0 | 7 | 4 | 0 | Borg repos and HA's backup tarballs (they change once a night) |
 | none | | | | | media, bittorrent, tdarr, kiwix (see the dataset list) |
+
+- **Installed from upstream**, pinned to a tag and its commit (`junkyard_sanoid_tag` and `junkyard_sanoid_commit` in the play), because neither EPEL 10 nor RHEL packages it. The play clones it to `/usr/local/src/sanoid` and copies the script to `/usr/local/sbin/sanoid`. Renovate offers new tags on the Dependency Dashboard (approval only); read upstream's `CHANGELIST` before approving.
+- **Its own units**, modeled on upstream's Debian ones: a timer every 15 minutes runs `sanoid --cron` (take what's due, then prune what's past its count). A failed run alerts through `junkyard-alert@`. Most runs do nothing.
+- **Times in UTC** (`TZ=UTC` in the unit, as upstream does): snapshot names like `autosnap_2026-12-10_00:00:01_hourly` are UTC, and the daily one is taken at 23:59 UTC. In local time, the repeated hour when DST ends would muddle which snapshot is newer. `zfs list -o creation` still shows local time.
+- **Only its own snapshots are pruned:** sanoid deletes only `autosnap_*` snapshots past their count. One made by hand (`zfs snapshot junk/storage@before-cleanup`) stays until it's destroyed by hand.
+- **Restoring a file:** every dataset has a hidden `.zfs/snapshot/<name>/` folder, read-only, with the whole dataset as it was. Copy the file back out. Over NFS the same folder is visible to clients. Rolling a whole dataset back (`zfs rollback`) is rarely what's wanted: it destroys everything newer.
+- **What it costs:** a snapshot holds the blocks that changed or were deleted since it was taken. Deleting a big file from a snapshotted dataset frees no space until the last snapshot holding it expires (up to 4 weeks with these counts). That's the reason media and downloads get none.
+- **Not done yet:** alerts when snapshots stop being taken (`sanoid --monitor-snapshots`) go with section 13. Copying snapshots to another drive (`zfs send`, or upstream's syncoid) belongs with [backing up junkyard itself](#backing-up-junkyard-itself).
 
 ## File sharing
 

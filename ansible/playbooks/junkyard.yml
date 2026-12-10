@@ -6,7 +6,8 @@
 # kmod watcher, failed units), authorized_keys, SSH hardening, /home and
 # /tmp mount options, the home LV size, the data drives in crypttab,
 # zfs-dracut (releases the pool at shutdown), the pool's datasets with their
-# SELinux label and folder owners, Cockpit, node-exporter, firewalld.
+# SELinux label and folder owners, snapshots (sanoid), Cockpit, node-exporter,
+# firewalld.
 #
 #   labup junkyard --check --diff
 #   labup junkyard
@@ -27,7 +28,8 @@
 #     (runbook). This play only checks they're there.
 #   - The data drives' LUKS2 setup and keyfile: by hand (runbook section 8).
 #     This play only checks the keyfile and writes the crypttab lines.
-#   - The ZFS pool: by hand (runbook). Its datasets are here (section 10).
+#   - The ZFS pool: by hand (runbook). Its datasets are here (section 10),
+#     and their snapshots (section 11).
 #   - Unlocking the boot disk (Tang on nuc + Clevis): nbde.yml.
 #   - etckeeper (etckeeper.yml) and the motd (motd.yml).
 #   - The persistent journal (journal.yml).
@@ -118,7 +120,7 @@
     # that dataset only. owner/mode: its top folder. NFS squashes every write
     # to 1000:1000, so shared datasets belong to 1000; backups/<host> stays
     # root-only until Borg moves (its owner is decided then). snapshots: the
-    # sanoid template, for when sanoid is in (nothing reads it yet).
+    # sanoid template (below), or none.
     # Removing an entry here never destroys a dataset: that's by hand.
     junkyard_pool: junk
     junkyard_pool_props:
@@ -127,10 +129,10 @@
     junkyard_datasets:
       - { name: media, props: { recordsize: 1M }, owner: 1000, mode: "0755", snapshots: none }
       - { name: bittorrent, owner: 1000, mode: "0755", snapshots: none }
-      - { name: games, owner: 1000, mode: "0755", snapshots: desk-like }
+      - { name: games, owner: 1000, mode: "0755", snapshots: standard }
       - { name: kiwix, owner: 1000, mode: "0755", snapshots: none }
-      - { name: storage, owner: 1000, mode: "0755", snapshots: desk-like }
-      - { name: syncthing, owner: 1000, mode: "0755", snapshots: desk-like }
+      - { name: storage, owner: 1000, mode: "0755", snapshots: standard }
+      - { name: syncthing, owner: 1000, mode: "0755", snapshots: standard }
       - { name: homeassistant, owner: 1000, mode: "0755", snapshots: backups }
       - { name: backups, owner: 0, mode: "0755", snapshots: none }
       - { name: backups/nuc, owner: 0, mode: "0700", snapshots: backups }
@@ -138,6 +140,17 @@
       - { name: backups/techtop, owner: 0, mode: "0700", snapshots: backups }
       - { name: backups/deck, owner: 0, mode: "0700", snapshots: backups }
       - { name: backups/desk, owner: 0, mode: "0700", snapshots: backups }
+
+    # Snapshots (runbook section 11; design.md, "Snapshots"): how many of
+    # each sanoid keeps, per template. A dataset's snapshots: names one.
+    junkyard_snapshot_templates:
+      standard: { hourly: 24, daily: 7, weekly: 4, monthly: 0 }
+      backups: { hourly: 0, daily: 7, weekly: 4, monthly: 0 }
+
+    # sanoid isn't packaged for EL10: installed from upstream, pinned to a
+    # tag and its commit. Renovate bumps both together (renovate.json5).
+    junkyard_sanoid_tag: v2.3.0
+    junkyard_sanoid_commit: 8d4abf14b2bf8d6b98fc8e163fa9895486e8cdeb
 
     # SSH from the LAN and WireGuard; Cockpit (via nuc's Caddy) and
     # node-exporter (nuc's Prometheus) from nuc only. Strings must match
@@ -837,6 +850,81 @@
       register: junkyard_restorecon
       changed_when: junkyard_restorecon.stdout | length > 0
       when: junkyard_pool_fcontext is changed or junkyard_datasets_made is changed
+
+    # ---------- Snapshots (sanoid) ----------
+    - name: Every dataset names a snapshot template that exists
+      ansible.builtin.assert:
+        that: item.snapshots == 'none' or item.snapshots in junkyard_snapshot_templates
+        fail_msg: "{{ item.name }}: snapshots: {{ item.snapshots }} isn't none or a template in junkyard_snapshot_templates."
+        quiet: true
+      loop: "{{ junkyard_datasets }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # The rest of what sanoid uses comes with perl itself.
+    - name: sanoid's Perl modules
+      ansible.builtin.dnf:
+        name: [perl-Config-IniFiles, perl-Capture-Tiny]
+        state: present
+
+    - name: sanoid source, pinned to one commit
+      ansible.builtin.git:
+        repo: https://github.com/jimsalterjrs/sanoid.git
+        dest: /usr/local/src/sanoid
+        version: "{{ junkyard_sanoid_commit }}"
+      register: junkyard_sanoid_src
+
+    - name: sanoid config folder
+      ansible.builtin.file:
+        path: /etc/sanoid
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Skipped in a dry run that would clone or move the source: the files
+    # to copy aren't there (or aren't the new ones) until the real run.
+    - name: sanoid and its built-in defaults
+      ansible.builtin.copy:
+        src: "/usr/local/src/sanoid/{{ item.src }}"
+        dest: "{{ item.dest }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: sanoid, dest: /usr/local/sbin/sanoid, mode: "0755" }
+        - { src: sanoid.defaults.conf, dest: /etc/sanoid/sanoid.defaults.conf, mode: "0644" }
+      loop_control:
+        label: "{{ item.dest }}"
+      when: not (ansible_check_mode and junkyard_sanoid_src is changed)
+
+    - name: sanoid.conf (which datasets, which template)
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/sanoid.conf.j2"
+        dest: /etc/sanoid/sanoid.conf
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: sanoid units
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/junkyard/{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [sanoid.service, sanoid.timer]
+
+    # (In --check on a first run the units don't exist yet: failures ignored
+    # in check mode only.)
+    - name: sanoid timer enabled and started
+      ansible.builtin.systemd:
+        name: sanoid.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+      ignore_errors: "{{ ansible_check_mode }}"
 
     # fstab only (state: present); the new options apply at the next boot.
     # Remounting live isn't safe here: /home moves to a new LV by hand

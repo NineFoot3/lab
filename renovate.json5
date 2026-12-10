@@ -16,6 +16,16 @@
       "datasourceTemplate": "github-tags",
       "depNameTemplate": "jojo2357/kiwix-zim-updater"
     },
+    // junkyard's sanoid: bump the pinned tag and commit hash in junkyard.yml together
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^ansible/playbooks/junkyard\\.yml$/"],
+      "matchStrings": [
+        "junkyard_sanoid_tag: (?<currentValue>\\S+)\\n\\s+junkyard_sanoid_commit: (?<currentDigest>[a-f0-9]{40})"
+      ],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "jimsalterjrs/sanoid"
+    },
     // nuc Caddy build: Caddy release (Docker Hub tag, also used for the -builder image) in nuc.yml
     {
       "customType": "regex",

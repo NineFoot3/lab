@@ -22,9 +22,12 @@ reboots.
 - 9, the pool: 2026-12-08.
 - 10, datasets: 2026-12-09.
 
-**Next.** Not written yet: each gets its steps when it's next.
+**Next**
 
-- 11, snapshots (sanoid).
+- 11, snapshots (sanoid): steps written, not run yet.
+
+Not written yet: each gets its steps when it's next.
+
 - 12, NFS exports.
 - 13, scrub, ZED and smartd alerts, and the boot check covering the pool.
 - 14, the Borg target.
@@ -68,7 +71,7 @@ Part 1, build:
 8. [Data drives: LUKS2](#8-data-drives-luks2)
 9. [The pool](#9-the-pool)
 10. [Datasets](#10-datasets)
-11. [Snapshots](#11-snapshots) (not written)
+11. [Snapshots](#11-snapshots)
 12. [NFS exports](#12-nfs-exports) (not written)
 13. [Scrub and alerts](#13-scrub-and-alerts) (not written)
 14. [Borg target](#14-borg-target) (not written)
@@ -1099,7 +1102,116 @@ owners from 10b.
 
 ## 11. Snapshots
 
-Not written yet. Plan: [design: Snapshots](design.md#snapshots).
+sanoid takes and prunes the snapshots, installed and configured by the play
+(`junkyard.yml`, "Snapshots (sanoid)"). Which dataset gets which template,
+and why: [design: Snapshots](design.md#snapshots). In short: `standard`
+(24 hourly, 7 daily, 4 weekly) on games, storage and syncthing; `backups`
+(7 daily, 4 weekly) on homeassistant and the five under `backups/`; none on
+the rest.
+
+### 11a. Deploy
+
+The play refuses to run from 04:00 to 05:59.
+
+1. **desk:** Dry run:
+   ```
+   labup junkyard --check --diff
+   ```
+   Expect changes only in the sanoid tasks: `sanoid's Perl modules` (two
+   packages), `sanoid source, pinned to one commit`, `sanoid config folder`,
+   `sanoid.conf` (shown in full in the diff: nine datasets, two templates),
+   `sanoid units`, and `sanoid timer enabled and started` (an ignored error:
+   the units don't exist yet in a dry run). `sanoid and its built-in
+   defaults` is skipped in a dry run. If anything else shows a change,
+   **stop**.
+2. **desk:** The real run:
+   ```
+   labup junkyard
+   ```
+
+### 11b. First snapshots
+
+1. **junkyard:** The timer is scheduled. Expect a `NEXT` time within 15
+   minutes:
+   ```
+   systemctl list-timers sanoid.timer
+   ```
+2. **junkyard:** Run it now instead of waiting:
+   ```
+   sudo systemctl start sanoid.service
+   ```
+3. **junkyard:** What it did. Expect `taking snapshot` lines for the nine
+   datasets and no errors:
+   ```
+   journalctl -u sanoid.service -b --no-pager
+   ```
+4. **junkyard:** The snapshots. Expect `_hourly`, `_daily` and `_weekly` on
+   games, storage and syncthing; `_daily` and `_weekly` on homeassistant and
+   each `backups/<host>`; none on media, bittorrent, kiwix or `backups`
+   itself. `USED` is `0B`: nothing has changed since they were taken. Names
+   are in UTC, `CREATION` in local time:
+   ```
+   zfs list -t snapshot -o name,used,creation -r junk
+   ```
+5. **junkyard:** Count them. Expect `21` (3 x 3 + 6 x 2):
+   ```
+   zfs list -H -t snapshot -o name -r junk | wc -l
+   ```
+
+### 11c. Practice a restore
+
+A file comes back by copying it out of the dataset's hidden, read-only
+`.zfs/snapshot/` folder. This uses a snapshot made by hand, which sanoid
+never prunes.
+
+1. **junkyard:** Make a test file (no `sudo`):
+   ```
+   echo practice > /junk/storage/restore-test
+   ```
+2. **junkyard:** Snapshot the dataset by hand:
+   ```
+   sudo zfs snapshot junk/storage@restore-test
+   ```
+3. **junkyard:** Delete the file:
+   ```
+   rm /junk/storage/restore-test
+   ```
+4. **junkyard:** Look inside the snapshot. Expect `restore-test`:
+   ```
+   ls /junk/storage/.zfs/snapshot/restore-test/
+   ```
+5. **junkyard:** Copy it back:
+   ```
+   cp /junk/storage/.zfs/snapshot/restore-test/restore-test /junk/storage/
+   ```
+6. **junkyard:** Check it. Expect `practice`:
+   ```
+   cat /junk/storage/restore-test
+   ```
+7. **junkyard:** Destroy the hand-made snapshot:
+   ```
+   sudo zfs destroy junk/storage@restore-test
+   ```
+8. **junkyard:** Remove the test file:
+   ```
+   rm /junk/storage/restore-test
+   ```
+
+### 11d. A day later: pruning
+
+1. **junkyard:** Count the hourly snapshots on one dataset. Expect `24`:
+   sanoid took a 25th and deleted the oldest:
+   ```
+   zfs list -H -t snapshot -o name junk/storage | grep -c _hourly
+   ```
+2. **junkyard:** Check nothing failed. Expect `0 loaded units listed`:
+   ```
+   systemctl --failed
+   ```
+
+**Done when:** the first run made 21 snapshots, the practice file came back,
+and a day later each `standard` dataset holds 24 hourly snapshots with no
+failure alert.
 
 ## 12. NFS exports
 
