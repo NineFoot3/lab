@@ -1,0 +1,10 @@
+---
+# junkyard_zfs_hold. The pinned boot kernel and the hostid are in
+# host_vars/junkyard.yml.
+
+# Held together. zfs-kmod's baseurl is epel/$releasever/ ("10"), which
+# OpenZFS moves to the next RHEL minor once it supports it: a plain update
+# would then install a kmod-zfs with no module for the kernel we boot.
+# zfs userland must match kmod-zfs exactly.
+junkyard_dnf_hold: >-
+  kernel* kmod-zfs* zfs zfs-* libzfs* libzpool* libnvpair* libuutil* python3-pyzfs

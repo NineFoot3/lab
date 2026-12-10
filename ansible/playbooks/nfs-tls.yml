@@ -21,7 +21,7 @@
 # - A weekly timer on each host alerts when its certificate has under 14
 #   days left, or the CA under 180.
 # - HA isn't here: HAOS can't run tlshd, so its export stays IP-only
-#   (decided; junkyard.yml, junkyard_nfs_tls_exempt).
+#   (decided; junkyard_nfs_tls_exempt, roles/junkyard_nfs).
 #
 # Not managed here, on purpose:
 #   - ktls-utils on deck: from the AUR by hand (paru -S ktls-utils). The

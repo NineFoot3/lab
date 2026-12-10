@@ -1,0 +1,69 @@
+---
+# ---------- Datasets ----------
+# The pool itself is made by hand (runbook 9); its datasets are here.
+# setuid and devices off on the pool root, inherited by every dataset:
+# nothing on a data share should run as another user or be a device node.
+- name: Pool root properties (inherited)
+  community.general.zfs:
+    name: "{{ junkyard_pool }}"
+    state: present
+    extra_zfs_properties: "{{ junkyard_pool_props }}"
+
+- name: Datasets
+  community.general.zfs:
+    name: "{{ junkyard_pool }}/{{ item.name }}"
+    state: present
+    extra_zfs_properties: "{{ item.props | default({}) }}"
+  loop: "{{ junkyard_datasets }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: junkyard_datasets_made
+
+# The folder tasks below must never run on an unmounted dataset: they
+# would create /junk/<name> on the root disk instead.
+- name: Read which datasets are mounted
+  ansible.builtin.command: zfs list -H -r -o name,mounted {{ junkyard_pool }}
+  register: junkyard_mounted
+  changed_when: false
+  check_mode: false
+
+- name: Every dataset is mounted
+  ansible.builtin.assert:
+    that: "(junkyard_pool ~ '/' ~ item.name ~ ' yes') in (junkyard_mounted.stdout_lines | map('split') | map('join', ' '))"
+    fail_msg: "{{ junkyard_pool }}/{{ item.name }} isn't mounted. Check: zfs list -r {{ junkyard_pool }}"
+    quiet: true
+  loop: "{{ junkyard_datasets }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: not ansible_check_mode
+
+# Left alone, /junk would be etc_runtime_t and each dataset default_t:
+# neither was chosen by anyone. public_content_rw_t is SELinux's type
+# for files that file-sharing services may read and write. NFS (the
+# kernel's nfsd) exports any type while nfs_export_all_rw is on (RHEL's
+# default); Samba, when it comes, needs its own boolean or label.
+- name: SELinux label for the pool's files
+  community.general.sefcontext:
+    target: "/{{ junkyard_pool }}(/.*)?"
+    setype: public_content_rw_t
+    state: present
+  register: junkyard_pool_fcontext
+
+- name: Owner and mode of each dataset's top folder
+  ansible.builtin.file:
+    path: "/{{ junkyard_pool }}/{{ item.name }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "{{ item.mode }}"
+  loop: "{{ junkyard_datasets }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Only when the rule or a dataset is new: on a full pool, a recursive
+# relabel walks every file.
+- name: Apply the label  # noqa: no-handler
+  ansible.builtin.command: restorecon -R -v /{{ junkyard_pool }}
+  register: junkyard_restorecon
+  changed_when: junkyard_restorecon.stdout | length > 0
+  when: junkyard_pool_fcontext is changed or junkyard_datasets_made is changed

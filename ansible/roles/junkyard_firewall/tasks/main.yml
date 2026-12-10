@@ -1,0 +1,40 @@
+---
+# ---------- Firewall ----------
+# Rules first, then remove the open services, so SSH is never closed.
+- name: Firewall rich rules (public zone)
+  ansible.posix.firewalld:
+    zone: public
+    rich_rule: "{{ item }}"
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: "{{ junkyard_fw_rich_rules }}"
+
+- name: Close the services RHEL opens to everyone
+  ansible.posix.firewalld:
+    zone: public
+    service: "{{ item }}"
+    permanent: true
+    immediate: true
+    state: disabled
+  loop: "{{ junkyard_fw_services_removed }}"
+
+# 2049/tcp from each NFS client only. A host taken off every nfs: list
+# keeps its rule until it's removed by hand (firewall-cmd
+# --permanent --remove-rich-rule, then --reload); its export is gone
+# either way.
+- name: Firewall, NFS from its clients only
+  ansible.posix.firewalld:
+    zone: public
+    rich_rule: rule family="ipv4" source address="{{ private_ips[item] }}" port port="2049" protocol="tcp" accept
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: "{{ junkyard_nfs_clients }}"
+
+- name: Check key login from desk (after the firewall change)
+  ansible.builtin.command: "{{ junkyard_ssh_check }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  check_mode: false

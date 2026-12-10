@@ -237,7 +237,7 @@ kernel and makes it the default.
    ```
    sudo dnf install kernel-6.12.0-264.22.1.el10_3
    ```
-8. **desk:** Set `junkyard_boot_kernel` in `ansible/playbooks/junkyard.yml` to that kernel (plus `.x86_64`), if it differs.
+8. **desk:** Set `junkyard_boot_kernel` in `ansible/host_vars/junkyard.yml` to that kernel (plus `.x86_64`), if it differs.
 9. **junkyard:** Update everything except the kernel:
    ```
    sudo dnf update --exclude='kernel*'
@@ -338,7 +338,7 @@ check fails, the play stops.
    ```
    hostnamectl --static
    ```
-5. **junkyard:** The default kernel is the pinned one (`junkyard_boot_kernel` in the play):
+5. **junkyard:** The default kernel is the pinned one (`junkyard_boot_kernel` in `ansible/host_vars/junkyard.yml`):
    ```
    sudo grubby --default-kernel
    ```
@@ -848,7 +848,7 @@ lab-private.
 ### 8f. crypttab and a reboot test
 
 The play writes one `crypttab` line per drive (`junkyard_data_luks` in
-`junkyard.yml`) and checks the keyfile is there and root-only. It never
+`host_vars/junkyard.yml`; role `junkyard_storage`) and checks the keyfile is there and root-only. It never
 creates the keyfile. The reboot proves the drives open by themselves, while
 they're still empty.
 
@@ -1025,7 +1025,7 @@ afterwards, and the boot time hasn't grown.
 
 ## 10. Datasets
 
-Made by the play (`junkyard.yml`, "Datasets") from the list in
+Made by the play (role `junkyard_datasets`) from the list in
 [design: Datasets](design.md#datasets), which also says what the play sets
 on each. `junk/tdarr` isn't in it yet. This only makes empty datasets: no
 data moves and nothing is exported.
@@ -1108,7 +1108,7 @@ owners from 10b.
 ## 11. Snapshots
 
 sanoid takes and prunes the snapshots, installed and configured by the play
-(`junkyard.yml`, "Snapshots (sanoid)"). Which dataset gets which template,
+(role `junkyard_sanoid`). Which dataset gets which template,
 and why: [design: Snapshots](design.md#snapshots). In short: `standard`
 (24 hourly, 7 daily, 4 weekly) on games, storage and syncthing; `backups`
 (7 daily, 4 weekly) on homeassistant and the five under `backups/`; none on
@@ -1221,8 +1221,8 @@ failure alert.
 ## 12. NFS exports
 
 The server side only: junkyard starts offering the datasets. No host mounts
-anything until section 16 moves its data. The play (`junkyard.yml`, "NFS
-exports") installs `nfs-utils`, turns NFSv3 off, writes the exports from
+anything until section 16 moves its data. The play (role
+`junkyard_nfs`) installs `nfs-utils`, turns NFSv3 off, writes the exports from
 each dataset's `nfs:` list, and opens 2049/tcp to those hosts only. Why it's
 built this way, and what it does and doesn't protect against:
 [design: File sharing](design.md#file-sharing).
@@ -1344,7 +1344,7 @@ proves itself to them; the traffic is encrypted. Two plays:
   on each host (it never leaves the host), a certificate for each signed on
   desk, the `tlshd` config, and a weekly expiry alert. junkyard is the
   server end; desk, deck, nuc and techtop the client end.
-- `junkyard.yml` adds `xprtsec=mtls` to every export except HA's.
+- `junkyard.yml` (role `junkyard_nfs`) adds `xprtsec=mtls` to every export except HA's.
 
 Why it's built this way: [design: File sharing](design.md#file-sharing).
 Clients mount junkyard by name (`junkyard.<domain>`), not by address: that
@@ -1545,9 +1545,9 @@ weeks.
    ```
    cd ~/git/lab && git switch main && git pull && git switch -c zfs-lift-<minor>
    ```
-7. **desk:** Set `junkyard_boot_kernel` in `ansible/playbooks/junkyard.yml` to the version from step 5:
+7. **desk:** Set `junkyard_boot_kernel` in `ansible/host_vars/junkyard.yml` to the version from step 5:
    ```
-   nvim ansible/playbooks/junkyard.yml
+   nvim ansible/host_vars/junkyard.yml
    ```
 8. **desk:** Go to the Ansible directory:
    ```

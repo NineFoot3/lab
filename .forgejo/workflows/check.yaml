@@ -44,7 +44,7 @@ jobs:
           export PATH=/tmp/venv/bin:$PATH
           pip install -q 'ansible-core>=2.19,<2.20' ansible-lint
           cd ansible
-          ansible-lint --format=pep8 playbooks/
+          ansible-lint --format=pep8 playbooks/ roles/
 
       - name: Pushover on failure
         if: failure()

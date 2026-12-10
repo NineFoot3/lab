@@ -1,0 +1,14 @@
+---
+# junkyard_sanoid. Which dataset uses which template: junkyard_datasets in
+# host_vars/junkyard.yml.
+
+# Snapshots (runbook section 11; design.md, "Snapshots"): how many of
+# each sanoid keeps, per template. A dataset's snapshots: names one.
+junkyard_snapshot_templates:
+  standard: { hourly: 24, daily: 7, weekly: 4, monthly: 0 }
+  backups: { hourly: 0, daily: 7, weekly: 4, monthly: 0 }
+
+# sanoid isn't packaged for EL10: installed from upstream, pinned to a
+# tag and its commit. Renovate bumps both together (renovate.json5).
+junkyard_sanoid_tag: v2.3.0
+junkyard_sanoid_commit: 8d4abf14b2bf8d6b98fc8e163fa9895486e8cdeb

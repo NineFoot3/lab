@@ -297,7 +297,7 @@ on SMB, unchanged; clients mount both during the move, one folder at a time.
 - Before qBittorrent's downloads move to junkyard: Settings → Advanced → Disk IO type **POSIX-compliant** (by hand, in its web UI). qBittorrent 5's default memory-maps files, which does badly on any network share.
 - Samba on junkyard: only for the macbook, later, no rush.
 - **How the play does it** (runbook section 12):
-  - Each dataset's `nfs:` list in `junkyard.yml` names its hosts. Their addresses come from `private_ips` in lab-private, so none are in this repo.
+  - Each dataset's `nfs:` list in `host_vars/junkyard.yml` names its hosts. Their addresses come from `private_ips` in lab-private, so none are in this repo.
   - The play writes `/etc/exports.d/lab.exports` from those lists, not ZFS's `sharenfs` property. With `sharenfs`, ZFS writes its own exports file, so one setting would be in two places. A plain exports file is also the standard RHEL way (`exportfs`, `/etc/exports.d`).
   - NFSv4 only: `vers3=n` in `/etc/nfs.conf.d/lab.conf`, and `rpcbind` and `rpc-statd` masked (only v3 uses them), so port 111 stays closed.
   - firewalld opens 2049/tcp to each client's address only.

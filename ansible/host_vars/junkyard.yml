@@ -1,0 +1,59 @@
+---
+# junkyard's own data, used by the junkyard_* roles (playbooks/junkyard.yml):
+# the kernel it boots, its hostid, its disks, the pool and its datasets.
+# Several roles read these, so they live here rather than in one role's
+# defaults. Each role's own settings are in roles/<role>/defaults/main.yml.
+
+# The kernel junkyard boots. It must be from the RHEL minor the zfs-kmod
+# repo builds for. Changed only by the lift procedure in the runbook.
+junkyard_boot_kernel: 6.12.0-264.22.1.el10_3.x86_64
+
+# Fixed so a reinstall keeps it: the pool records the hostid, and a
+# different one makes import refuse without -f. Not a secret.
+junkyard_hostid: "73b8a4fa"
+
+# Grown online (lvextend + xfs_growfs). Sizes are GiB. shrink: false in
+# the task: a smaller size here is ignored, never applied (XFS can't
+# shrink). home is 50 GiB from the installer (runbook section 2).
+junkyard_vg: rhel_junkyard
+junkyard_lvs:
+  - { lv: home, size: 50g }
+
+# Data drives (runbook section 8): LUKS2 on one GPT partition each,
+# opened at boot with a keyfile on the encrypted root. By the LUKS UUID
+# (cryptsetup luksUUID), never a by-id path: those contain the serials.
+# Names follow the runbook's rules (arrival order, never reused).
+junkyard_luks_keyfile: /etc/luks-keys/junk.key
+junkyard_data_luks:
+  - { name: junk-a, uuid: 5217e9aa-1645-405f-95c0-33496507d48f }
+  - { name: junk-b, uuid: 7e4c068f-c3a4-4e11-a3ca-3c103d40b277 }
+
+# The pool's datasets (docs/junkyard/design.md, "Datasets"; created in
+# runbook section 10). Each mounts at /junk/<name>. props: ZFS properties set on
+# that dataset only. owner/mode: its top folder. NFS squashes every write
+# to 1000:1000, so shared datasets belong to 1000; backups/<host> stays
+# root-only until Borg moves (its owner is decided then). snapshots: the
+# sanoid template (roles/junkyard_sanoid/defaults), or none. nfs: the hosts it's exported to, by
+# their name in private_ips (lab-private); none if left out.
+# Removing an entry here never destroys a dataset: that's by hand.
+junkyard_pool: junk
+junkyard_pool_props:
+  setuid: "off"
+  devices: "off"
+junkyard_datasets:
+  - { name: media, props: { recordsize: 1M }, owner: 1000, mode: "0755", snapshots: none, nfs: [techtop, deck] }
+  - { name: bittorrent, owner: 1000, mode: "0755", snapshots: none, nfs: [techtop] }
+  - { name: games, owner: 1000, mode: "0755", snapshots: standard, nfs: [desk] }
+  - { name: kiwix, owner: 1000, mode: "0755", snapshots: none, nfs: [nuc] }
+  - { name: storage, owner: 1000, mode: "0755", snapshots: standard }
+  - { name: syncthing, owner: 1000, mode: "0755", snapshots: standard, nfs: [nuc] }
+  - { name: homeassistant, owner: 1000, mode: "0755", snapshots: backups, nfs: [ha] }
+  - { name: backups, owner: 0, mode: "0755", snapshots: none }
+  - { name: backups/nuc, owner: 0, mode: "0700", snapshots: backups }
+  - { name: backups/pi4, owner: 0, mode: "0700", snapshots: backups }
+  - { name: backups/techtop, owner: 0, mode: "0700", snapshots: backups }
+  - { name: backups/deck, owner: 0, mode: "0700", snapshots: backups }
+  - { name: backups/desk, owner: 0, mode: "0700", snapshots: backups }
+
+# Every host that appears in some dataset's nfs: list.
+junkyard_nfs_clients: "{{ junkyard_datasets | selectattr('nfs', 'defined') | map(attribute='nfs') | flatten | unique | sort }}"

@@ -1,0 +1,15 @@
+---
+# cockpit.service reads cockpit.conf at start; the socket starts it again
+# on the next connection. (In --check on a first run neither unit exists
+# yet: failures ignored in check mode only.)
+- name: Restart Cockpit
+  ansible.builtin.systemd:
+    name: cockpit.service
+    state: restarted
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Restart node-exporter
+  ansible.builtin.systemd:
+    name: prometheus-node-exporter.service
+    state: restarted
+  ignore_errors: "{{ ansible_check_mode }}"

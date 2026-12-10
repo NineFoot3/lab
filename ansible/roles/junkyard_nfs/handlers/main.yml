@@ -1,0 +1,15 @@
+---
+# Clients see a short pause (NFSv4 grace period), then carry on.
+- name: Restart nfs-server
+  ansible.builtin.systemd:
+    name: nfs-server.service
+    state: restarted
+  ignore_errors: "{{ ansible_check_mode }}"
+
+# Reads /etc/exports.d again; a bad line fails here, not silently.
+- name: Re-export
+  ansible.builtin.command: exportfs -ra
+  register: junkyard_exportfs
+  changed_when: true
+  failed_when: junkyard_exportfs.rc != 0 or junkyard_exportfs.stderr | length > 0
+  ignore_errors: "{{ ansible_check_mode }}"

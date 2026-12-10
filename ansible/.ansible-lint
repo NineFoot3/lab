@@ -1,7 +1,8 @@
-# ansible-lint config. Run from ansible/:  ansible-lint playbooks/
+# ansible-lint config. Run from ansible/:  ansible-lint playbooks/ roles/
 # Rules switched off on purpose (style only, not worth churn):
 skip_list:
   - name[casing]          # task names start lowercase
   - no-relative-paths     # {{ playbook_dir }}/../files/... sources
   - yaml[line-length]     # long fstab option strings
   - yaml[colons]          # alignment spaces in borg.yml vars
+  - var-naming[no-role-prefix]  # junkyard_* roles share the junkyard_ prefix (kept from the one-play junkyard.yml)

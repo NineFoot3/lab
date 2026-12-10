@@ -7,7 +7,8 @@
 - All config managed through ansible
 - SELinux enforced
 
-Config: `ansible/playbooks/junkyard.yml`
+Config: `ansible/playbooks/junkyard.yml` (a list of roles, `ansible/roles/junkyard_*`),
+its data in `ansible/host_vars/junkyard.yml`
 Boot disk's unlock: `nbde.yml`
 
 | File | For |

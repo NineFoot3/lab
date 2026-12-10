@@ -1,0 +1,147 @@
+---
+# ---------- Safety gates ----------
+# Tagged always: they also run when --tags picks only some roles (or
+# zfs_upgrade).
+- name: Refuse to deploy during the backup window (04:00 to 05:59)
+  ansible.builtin.assert:
+    that: ansible_facts['date_time']['hour'] | int not in [4, 5]
+    fail_msg: "It is {{ ansible_facts['date_time']['hour'] }}h on {{ inventory_hostname }}. Do not deploy between 04:00 and 06:00."
+  when: not ansible_check_mode
+  tags: [always]
+
+- name: Look for the Pushover sender
+  ansible.builtin.stat:
+    path: /usr/local/bin/pushover
+  register: junkyard_pushover_bin
+  tags: [always]
+
+- name: Refuse to continue without the Pushover sender
+  ansible.builtin.assert:
+    that: junkyard_pushover_bin.stat.exists
+    fail_msg: "/usr/local/bin/pushover is missing on {{ inventory_hostname }}. Run: labup pushover --limit {{ inventory_hostname }}"
+  tags: [always]
+
+# Ansible's file modules abort on an SELinux-enforcing host without the
+# bindings. semanage is for the Samba file contexts later.
+- name: SELinux Python bindings and semanage
+  ansible.builtin.dnf:
+    name: [python3-libselinux, policycoreutils-python-utils]
+    state: present
+
+# Writes /etc/hostname (the static name). `hostname junkyard` alone only
+# sets the transient name, which is lost at reboot.
+- name: Hostname
+  ansible.builtin.hostname:
+    name: junkyard
+    use: systemd
+
+# ---------- Red Hat registration ----------
+# Does nothing while registered; registers a rebuilt install. The
+# activation key carries no repo choices: CRB is enabled below.
+- name: Registered with the activation key
+  community.general.redhat_subscription:
+    state: present
+    org_id: "{{ vault_rhsm_org }}"
+    activationkey: "{{ vault_rhsm_activation_key }}"
+  no_log: true
+
+# Unregister from Insights before removing it (removing the package
+# leaves the host listed in Red Hat's Insights inventory). Not
+# `rhc disconnect`: that also unregisters subscription-manager.
+- name: Look for an Insights registration
+  ansible.builtin.stat:
+    path: /etc/insights-client/.registered
+  register: junkyard_insights
+
+- name: Unregister from Insights
+  ansible.builtin.command: insights-client --unregister
+  when: junkyard_insights.stat.exists
+  changed_when: true
+
+- name: Remove Insights and rhc
+  ansible.builtin.dnf:
+    name: "{{ junkyard_removed_packages }}"
+    state: absent
+
+# ---------- Repos ----------
+# CodeReady Builder: EPEL packages depend on it (sanoid's perl-Capture-Tiny).
+- name: CRB repo
+  community.general.rhsm_repository:
+    name: codeready-builder-for-rhel-10-x86_64-rpms
+    state: enabled
+
+- name: Import the EPEL 10 signing key
+  ansible.builtin.rpm_key:
+    key: https://dl.fedoraproject.org/pub/epel/RPM-GPG-KEY-EPEL-10
+    fingerprint: "{{ junkyard_epel_fingerprint }}"
+    state: present
+
+# epel-release is a downloaded rpm, which dnf installs without a signature
+# check (localpkg_gpgcheck is off). rpm -K checks it against the key above
+# first. After that it updates itself from EPEL like any package.
+- name: Look for epel-release  # noqa: command-instead-of-module
+  ansible.builtin.command: rpm -q epel-release
+  register: junkyard_epel
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# (In --check on a first run nothing is downloaded: failure ignored in
+# check mode only.)
+- name: Install epel-release (signature checked)
+  when: junkyard_epel.rc != 0
+  ignore_errors: "{{ ansible_check_mode }}"
+  block:
+    - name: Download epel-release
+      ansible.builtin.get_url:
+        url: https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm
+        dest: /var/tmp/epel-release-latest-10.noarch.rpm
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Check its signature  # noqa: command-instead-of-module
+      ansible.builtin.command: rpm -K /var/tmp/epel-release-latest-10.noarch.rpm
+      register: junkyard_epel_sig
+      changed_when: false
+      failed_when: "'signatures OK' not in junkyard_epel_sig.stdout"
+
+    - name: Install it
+      ansible.builtin.dnf:
+        name: /var/tmp/epel-release-latest-10.noarch.rpm
+        state: present
+
+# Same COPR and key as desk, the EPEL 10 build (desk's baseurl says
+# fedora-$releasever). Only starship comes from it.
+- name: Import the starship COPR signing key
+  ansible.builtin.rpm_key:
+    key: https://download.copr.fedorainfracloud.org/results/atim/starship/pubkey.gpg
+    fingerprint: 3986A6355A41A30A824298F0944F6B1990F437F2
+    state: present
+
+- name: starship COPR
+  ansible.builtin.yum_repository:
+    name: copr:copr.fedorainfracloud.org:atim:starship
+    file: _copr:copr.fedorainfracloud.org:atim:starship
+    description: Copr repo for starship owned by atim
+    baseurl: https://download.copr.fedorainfracloud.org/results/atim/starship/epel-$releasever-$basearch/
+    gpgcheck: true
+    gpgkey: https://download.copr.fedorainfracloud.org/results/atim/starship/pubkey.gpg
+    skip_if_unavailable: true
+    includepkgs: starship
+    enabled: true
+
+# ---------- Packages ----------
+# (In --check on a first run EPEL and the COPR aren't there yet: failures
+# ignored in check mode only.)
+- name: Base packages
+  ansible.builtin.dnf:
+    name: "{{ junkyard_packages }}"
+    state: present
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Cockpit (no weak deps)
+  ansible.builtin.dnf:
+    name: "{{ junkyard_cockpit_packages }}"
+    state: present
+    install_weak_deps: false

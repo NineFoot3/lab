@@ -1,0 +1,14 @@
+---
+# junkyard_firewall. NFS's rules come from junkyard_nfs_clients
+# (host_vars/junkyard.yml).
+
+# SSH from the LAN and WireGuard; Cockpit (via nuc's Caddy) and
+# node-exporter (nuc's Prometheus) from nuc only. Strings must match
+# firewalld's own normalized form exactly, or every run reports a change.
+junkyard_fw_rich_rules:
+  - rule family="ipv4" source address="{{ private_subnets.lan }}" port port="22" protocol="tcp" accept
+  - rule family="ipv4" source address="{{ private_subnets.wg }}" port port="22" protocol="tcp" accept
+  - rule family="ipv4" source address="{{ private_ips.nuc }}" port port="9090" protocol="tcp" accept
+  - rule family="ipv4" source address="{{ private_ips.nuc }}" port port="9100" protocol="tcp" accept
+# RHEL's public zone opens these to everyone; the rules above replace them.
+junkyard_fw_services_removed: [ssh, cockpit]

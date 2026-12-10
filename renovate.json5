@@ -16,12 +16,12 @@
       "datasourceTemplate": "github-tags",
       "depNameTemplate": "jojo2357/kiwix-zim-updater"
     },
-    // junkyard's sanoid: bump the pinned tag and commit hash in junkyard.yml together
+    // junkyard's sanoid: bump the pinned tag and commit hash in the junkyard_sanoid role together
     {
       "customType": "regex",
-      "managerFilePatterns": ["/^ansible/playbooks/junkyard\\.yml$/"],
+      "managerFilePatterns": ["/^ansible/roles/junkyard_sanoid/defaults/main\\.yml$/"],
       "matchStrings": [
-        "junkyard_sanoid_tag: (?<currentValue>\\S+)\\n\\s+junkyard_sanoid_commit: (?<currentDigest>[a-f0-9]{40})"
+        "junkyard_sanoid_tag: (?<currentValue>\\S+)\\n\\s*junkyard_sanoid_commit: (?<currentDigest>[a-f0-9]{40})"
       ],
       "datasourceTemplate": "github-tags",
       "depNameTemplate": "jimsalterjrs/sanoid"

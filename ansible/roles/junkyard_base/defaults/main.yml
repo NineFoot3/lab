@@ -1,0 +1,46 @@
+---
+# junkyard_base: packages and the EPEL key.
+
+# EPEL 10's signing key (Fedora (epel10) <epel@fedoraproject.org>).
+junkyard_epel_fingerprint: 7D8D15CBFC4E62688591FB2633D98517E37ED158
+
+# BaseOS/AppStream/CRB (nano too: a minimal install leaves it out), EPEL
+# (htop, btop, neovim, stow, bat, fzf, fastfetch, node-exporter) and the
+# starship COPR.
+junkyard_packages:
+  - smartmontools
+  - tmux
+  - lm_sensors
+  - curl
+  - git
+  - rsync
+  - jq
+  - tcpdump
+  - unzip
+  - htop
+  - btop
+  - nano
+  - neovim
+  - stow
+  - starship
+  - bat
+  - fzf
+  - fastfetch
+  - node-exporter
+  - dnf-automatic
+
+# Cockpit without weak deps: cockpit-packagekit would run PackageKit next
+# to dnf-automatic.
+junkyard_cockpit_packages:
+  - cockpit-ws
+  - cockpit-system
+  - cockpit-bridge
+  - cockpit-storaged
+
+# Insights uploads a system profile to Red Hat daily; rhc is its remote
+# management agent. subscription-manager (the repos) doesn't need either.
+junkyard_removed_packages:
+  - insights-client
+  - insights-core
+  - insights-core-selinux
+  - rhc

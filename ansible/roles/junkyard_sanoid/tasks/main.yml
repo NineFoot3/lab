@@ -1,0 +1,75 @@
+---
+# ---------- Snapshots (sanoid) ----------
+- name: Every dataset names a snapshot template that exists
+  ansible.builtin.assert:
+    that: item.snapshots == 'none' or item.snapshots in junkyard_snapshot_templates
+    fail_msg: "{{ item.name }}: snapshots: {{ item.snapshots }} isn't none or a template in junkyard_snapshot_templates."
+    quiet: true
+  loop: "{{ junkyard_datasets }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# The rest of what sanoid uses comes with perl itself.
+- name: sanoid's Perl modules
+  ansible.builtin.dnf:
+    name: [perl-Config-IniFiles, perl-Capture-Tiny]
+    state: present
+
+- name: sanoid source, pinned to one commit
+  ansible.builtin.git:
+    repo: https://github.com/jimsalterjrs/sanoid.git
+    dest: /usr/local/src/sanoid
+    version: "{{ junkyard_sanoid_commit }}"
+  register: junkyard_sanoid_src
+
+- name: sanoid config folder
+  ansible.builtin.file:
+    path: /etc/sanoid
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Skipped in a dry run that would clone or move the source: the files
+# to copy aren't there (or aren't the new ones) until the real run.
+- name: sanoid and its built-in defaults
+  ansible.builtin.copy:
+    src: "/usr/local/src/sanoid/{{ item.src }}"
+    dest: "{{ item.dest }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: sanoid, dest: /usr/local/sbin/sanoid, mode: "0755" }
+    - { src: sanoid.defaults.conf, dest: /etc/sanoid/sanoid.defaults.conf, mode: "0644" }
+  loop_control:
+    label: "{{ item.dest }}"
+  when: not (ansible_check_mode and junkyard_sanoid_src is changed)
+
+- name: sanoid.conf (which datasets, which template)
+  ansible.builtin.template:
+    src: sanoid.conf.j2
+    dest: /etc/sanoid/sanoid.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: sanoid units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [sanoid.service, sanoid.timer]
+
+# (In --check on a first run the units don't exist yet: failures ignored
+# in check mode only.)
+- name: sanoid timer enabled and started
+  ansible.builtin.systemd:
+    name: sanoid.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  ignore_errors: "{{ ansible_check_mode }}"
