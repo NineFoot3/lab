@@ -120,7 +120,7 @@
     - name: changedetection
       community.docker.docker_container:
         name: changedetection
-        image: lscr.io/linuxserver/changedetection.io:0.70.2-ls325
+        image: lscr.io/linuxserver/changedetection.io:0.71.1-ls327
         hostname: changedetection
         env:
           TZ: "{{ stack_env.tz }}"
