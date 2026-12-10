@@ -1,12 +1,18 @@
 # junkyard
 
-junkyard is my DIY NAS, replacing landfill (Synology): RHEL 10, headless,
-ZFS on LUKS2. Config: `ansible/playbooks/junkyard.yml`, and `nbde.yml` for the
-boot disk's unlock.
+`junkyard` is my DIY NAS, replacing my aging 2016 Synology NAS (nicknamed `landfill`)
+- OS: RHEL 10 (headless)
+- Data disks: ZFS mirror pairs
+- All disks encrypted at rest with LUKS2
+- All config managed through ansible
+- SELinux enforced
+
+Config: `ansible/playbooks/junkyard.yml`
+Boot disk's unlock: `nbde.yml`
 
 | File | For |
 |---|---|
-| [runbook.md](runbook.md) | The steps: building junkyard in order, and upkeep. Starts with what's done and what's next |
+| [runbook.md](runbook.md) | Building junkyard and upkeep. Starts with what's done and what's next |
 | [design.md](design.md) | What was decided and why |
 | [encryption.md](encryption.md) | How the disk encryption works, for a reader |
 | [history.md](history.md) | What happened along the way: problems, measurements, lessons |
