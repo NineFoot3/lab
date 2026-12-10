@@ -1,0 +1,343 @@
+# NFS over TLS with client certificates (mutual TLS) between junkyard and
+# its NFS clients. docs/junkyard/runbook.md section 13; why: design.md,
+# "File sharing".
+#
+#   labup nfs-tls --check --diff
+#   labup nfs-tls
+# The first play makes the CA on desk (implicit localhost). --limit skips it,
+# which is fine once the CA exists; the first run goes without --limit.
+#
+# - The CA ("lab NFS CA") lives on desk only, outside every repo, in
+#   ~/.local/share/lab-ca/nfs/ (key mode 0600, yours). Only this play uses
+#   it. Hosts get its certificate (public), never its key.
+# - Each host makes its own private key, which never leaves it. Its
+#   certificate request is signed on desk; the certificate is copied back.
+#   Certificates last a year and are renewed by this play once under 30
+#   days are left. --check shows a renewal coming as a change.
+# - tlshd (ktls-utils) does the TLS handshake for the kernel. junkyard is
+#   the server end, every other host the client end. The truststore is
+#   only our CA: without it, tlshd would accept any publicly trusted
+#   certificate.
+# - A weekly timer on each host alerts when its certificate has under 14
+#   days left, or the CA under 180.
+# - HA isn't here: HAOS can't run tlshd, so its export stays IP-only
+#   (decided; junkyard.yml, junkyard_nfs_tls_exempt).
+#
+# Not managed here, on purpose:
+#   - ktls-utils on deck: from the AUR by hand (paru -S ktls-utils). The
+#     play only checks tlshd is there.
+#   - The exports' xprtsec=mtls: junkyard.yml (labup junkyard).
+#   - Client mounts: shares.yml, when data moves (runbook section 16).
+# Needs community.crypto on desk (requirements.yml) and
+# /usr/local/bin/pushover on every host (labup pushover).
+
+- name: The lab NFS CA (on desk)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    nfs_tls_ca_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.local/share/lab-ca/nfs"
+    nfs_tls_ca_days: 3650
+
+  tasks:
+    - name: CA folder
+      ansible.builtin.file:
+        path: "{{ nfs_tls_ca_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: CA private key
+      community.crypto.openssl_privatekey:
+        path: "{{ nfs_tls_ca_dir }}/ca.key"
+        type: ECC
+        curve: secp384r1
+        mode: "0600"
+      register: nfs_tls_ca_key
+
+    # A CA that can sign host certificates and nothing below them (pathlen:0).
+    - name: CA certificate request
+      community.crypto.openssl_csr_pipe:
+        privatekey_path: "{{ nfs_tls_ca_dir }}/ca.key"
+        common_name: lab NFS CA
+        use_common_name_for_san: false
+        basic_constraints: ["CA:TRUE", "pathlen:0"]
+        basic_constraints_critical: true
+        key_usage: [keyCertSign, cRLSign]
+        key_usage_critical: true
+      register: nfs_tls_ca_csr
+      # A pipe module writes nothing; it reports a change every time.
+      changed_when: false
+      when: not (ansible_check_mode and nfs_tls_ca_key is changed)
+
+    - name: CA certificate
+      community.crypto.x509_certificate:
+        path: "{{ nfs_tls_ca_dir }}/ca.crt"
+        csr_content: "{{ nfs_tls_ca_csr.csr }}"
+        privatekey_path: "{{ nfs_tls_ca_dir }}/ca.key"
+        provider: selfsigned
+        selfsigned_not_after: "+{{ nfs_tls_ca_days }}d"
+        mode: "0644"
+      when: nfs_tls_ca_csr is not skipped
+
+- name: NFS over TLS (CA, certificates, tlshd)
+  hosts: junkyard:desk:deck:nuc:techtop
+  become: true
+  tags: [needs_sudo]
+  vars:
+    nfs_tls_server: junkyard
+    nfs_tls_ca_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.local/share/lab-ca/nfs"
+    # False only in a dry run before the CA exists: signing is skipped then.
+    nfs_tls_ca_ready: "{{ lookup('ansible.builtin.fileglob', nfs_tls_ca_dir ~ '/ca.crt') | length > 0 }}"
+    nfs_tls_cert_days: 365
+    nfs_tls_renew_days: 30
+    # Re-sign every certificate now (after replacing the CA: runbook U4).
+    nfs_tls_force_renew: false
+    # RHEL and Fedora: the cert_t folders, which tlshd's SELinux domain
+    # (ktlshd_t) can read. Elsewhere tlshd isn't confined.
+    nfs_tls_redhat: "{{ ansible_facts['os_family'] == 'RedHat' }}"
+    nfs_tls_key: "{{ '/etc/pki/tls/private/lab-nfs.key' if nfs_tls_redhat else '/etc/tlshd/lab-nfs.key' }}"
+    nfs_tls_cert: "{{ '/etc/pki/tls/certs/lab-nfs.crt' if nfs_tls_redhat else '/etc/tlshd/lab-nfs.crt' }}"
+    nfs_tls_ca: "{{ '/etc/pki/tls/certs/lab-nfs-ca.crt' if nfs_tls_redhat else '/etc/tlshd/lab-nfs-ca.crt' }}"
+    nfs_tls_is_server: "{{ inventory_hostname == nfs_tls_server }}"
+    # Pushover app for the expiry alert: junkyard has its own, the others
+    # use shares (the NAS-share alerts).
+    nfs_tls_alert_app: "{{ 'junkyard' if inventory_hostname == 'junkyard' else 'shares' }}"
+
+  tasks:
+    - name: Refuse to deploy during the backup window (04:00 to 05:59)
+      ansible.builtin.assert:
+        that: ansible_facts['date_time']['hour'] | int not in [4, 5]
+        fail_msg: "It is {{ ansible_facts['date_time']['hour'] }}h on {{ inventory_hostname }}. Do not deploy between 04:00 and 06:00."
+      when: not ansible_check_mode
+
+    - name: Look for the Pushover sender
+      ansible.builtin.stat:
+        path: /usr/local/bin/pushover
+      register: nfs_tls_pushover_bin
+
+    - name: Refuse to continue without the Pushover sender
+      ansible.builtin.assert:
+        that: nfs_tls_pushover_bin.stat.exists
+        fail_msg: "/usr/local/bin/pushover is missing on {{ inventory_hostname }}. Run: labup pushover --limit {{ inventory_hostname }}"
+
+    # ---------- tlshd ----------
+    - name: ktls-utils and openssl (RHEL, Fedora, Debian)
+      ansible.builtin.package:
+        name: [ktls-utils, openssl]
+        state: present
+      when: ansible_facts['os_family'] in ['RedHat', 'Debian']
+
+    - name: Look for tlshd (deck, from the AUR)
+      ansible.builtin.stat:
+        path: /usr/bin/tlshd
+      register: nfs_tls_tlshd_bin
+      when: ansible_facts['os_family'] == 'Archlinux'
+
+    - name: Refuse to continue without tlshd on deck
+      ansible.builtin.assert:
+        that: nfs_tls_tlshd_bin.stat.exists
+        fail_msg: "tlshd is missing on {{ inventory_hostname }}. On deck: paru -S ktls-utils"
+      when: ansible_facts['os_family'] == 'Archlinux'
+
+    - name: tlshd folder
+      ansible.builtin.file:
+        path: /etc/tlshd
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # ---------- This host's key and certificate ----------
+    # Made on the host and never copied anywhere.
+    - name: Host private key
+      ansible.builtin.command:
+        cmd: openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out {{ nfs_tls_key }}
+        creates: "{{ nfs_tls_key }}"
+      register: nfs_tls_key_made
+
+    - name: Host private key root-only
+      ansible.builtin.file:
+        path: "{{ nfs_tls_key }}"
+        owner: root
+        group: root
+        mode: "0600"
+      when: not (ansible_check_mode and nfs_tls_key_made is changed)
+
+    # The names are the ones a client mounts by (junkyard.<domain>); tlshd
+    # on the client checks them. junkyard: serverAuth; clients: clientAuth.
+    - name: Host certificate request
+      ansible.builtin.command: >-
+        openssl req -new -key {{ nfs_tls_key }}
+        -subj /CN={{ inventory_hostname }}
+        -addext subjectAltName=DNS:{{ inventory_hostname }}.{{ private_domain }},DNS:{{ inventory_hostname }},IP:{{ private_ips[inventory_hostname] }}
+        -addext keyUsage=critical,digitalSignature
+        -addext extendedKeyUsage={{ 'serverAuth' if nfs_tls_is_server else 'clientAuth' }}
+      register: nfs_tls_csr
+      changed_when: false
+      check_mode: false
+      when: not (ansible_check_mode and nfs_tls_key_made is changed)
+
+    - name: Read the current certificate
+      ansible.builtin.slurp:
+        src: "{{ nfs_tls_cert }}"
+      register: nfs_tls_cert_now
+      failed_when: false
+
+    # rc 0: valid for longer than the renewal window.
+    - name: Check the certificate's remaining time
+      ansible.builtin.command: openssl x509 -checkend {{ nfs_tls_renew_days * 86400 }} -noout -in {{ nfs_tls_cert }}
+      register: nfs_tls_checkend
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Sign the certificate (on desk, with the CA)
+      community.crypto.x509_certificate_pipe:
+        content: "{{ (nfs_tls_cert_now.content | b64decode) if nfs_tls_cert_now.content is defined else omit }}"
+        csr_content: "{{ nfs_tls_csr.stdout }}"
+        provider: ownca
+        ownca_path: "{{ nfs_tls_ca_dir }}/ca.crt"
+        ownca_privatekey_path: "{{ nfs_tls_ca_dir }}/ca.key"
+        ownca_not_after: "+{{ nfs_tls_cert_days }}d"
+        force: "{{ nfs_tls_force_renew | bool or nfs_tls_checkend.rc != 0 }}"
+      delegate_to: localhost
+      become: false
+      register: nfs_tls_signed
+      when: nfs_tls_csr is not skipped and nfs_tls_ca_ready | bool
+
+    - name: Host certificate
+      ansible.builtin.copy:
+        content: "{{ nfs_tls_signed.certificate }}"
+        dest: "{{ nfs_tls_cert }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart tlshd
+      when: nfs_tls_signed is not skipped
+
+    - name: CA certificate on the host
+      ansible.builtin.copy:
+        src: "{{ nfs_tls_ca_dir }}/ca.crt"
+        dest: "{{ nfs_tls_ca }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart tlshd
+      when: nfs_tls_ca_ready | bool
+
+    # ktls-utils 1.4 (Fedora) reads /etc/tlshd/config; 1.0 (Debian) and
+    # 1.2 (RHEL) read /etc/tlshd.conf. Both written, the same, so an
+    # upgrade changes nothing.
+    - name: tlshd config
+      ansible.builtin.copy:
+        dest: "{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # =====================================================
+          # MANAGED BY ANSIBLE. DO NOT EDIT THIS FILE ON THE HOST
+          # =====================================================
+
+          # Source: lab repo, ansible/playbooks/nfs-tls.yml ("tlshd config")
+          # {{ inventory_hostname }} is the {{ 'server' if nfs_tls_is_server else 'client' }} end of NFS over TLS. The truststore is
+          # only the lab NFS CA, never the system's.
+
+          [debug]
+          loglevel=0
+          tls=0
+          nl=0
+
+          [authenticate]
+
+          [authenticate.{{ 'server' if nfs_tls_is_server else 'client' }}]
+          x509.truststore={{ nfs_tls_ca }}
+          x509.certificate={{ nfs_tls_cert }}
+          x509.private_key={{ nfs_tls_key }}
+      loop: [/etc/tlshd/config, /etc/tlshd.conf]
+      notify: Restart tlshd
+
+    # (In --check on a first run, tlshd may not be installed yet: failures
+    # ignored in check mode only.)
+    - name: tlshd enabled and started
+      ansible.builtin.systemd:
+        name: tlshd.service
+        enabled: true
+        state: started
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    # ---------- Expiry alert ----------
+    - name: Lab script folder
+      ansible.builtin.file:
+        path: /usr/local/libexec
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Expiry checker
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/nfs-tls/nfs-tls-expiry"
+        dest: /usr/local/libexec/nfs-tls-expiry
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Expiry units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # =====================================================
+          # MANAGED BY ANSIBLE. DO NOT EDIT THIS FILE ON THE HOST
+          # =====================================================
+
+          # Source: lab repo, ansible/playbooks/nfs-tls.yml ("Expiry units")
+          {{ item.body }}
+      loop:
+        - name: nfs-tls-expiry.service
+          body: |
+            [Unit]
+            Description=Alert when the NFS TLS certificate or CA is near expiry
+            Wants=network-online.target
+            After=network-online.target
+
+            [Service]
+            Type=oneshot
+            Environment=APP={{ nfs_tls_alert_app }}
+            Environment=CERT={{ nfs_tls_cert }}
+            Environment=CA={{ nfs_tls_ca }}
+            ExecStart=/usr/local/libexec/nfs-tls-expiry
+        - name: nfs-tls-expiry.timer
+          body: |
+            [Unit]
+            Description=Weekly NFS TLS certificate expiry check
+
+            [Timer]
+            OnCalendar=Mon *-*-* 09:30
+            RandomizedDelaySec=30m
+            Persistent=true
+
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Expiry timer enabled and started
+      ansible.builtin.systemd:
+        name: nfs-tls-expiry.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+      ignore_errors: "{{ ansible_check_mode }}"
+
+  handlers:
+    # tlshd reads its config and files only at start.
+    - name: Restart tlshd
+      ansible.builtin.systemd:
+        name: tlshd.service
+        state: restarted
+      ignore_errors: "{{ ansible_check_mode }}"

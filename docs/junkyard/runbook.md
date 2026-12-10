@@ -21,19 +21,18 @@ reboots.
 - 8, LUKS2 on the data drives: 2026-12-08.
 - 9, the pool: 2026-12-08.
 - 10, datasets: 2026-12-09.
+- 12, NFS exports: 2026-12-09.
 
 **Next**
 
 - 11, snapshots (sanoid): done 2026-12-09 except 11d (due 2026-12-10).
-- 12, NFS exports: steps written, not run yet.
+- 13, NFS over TLS: steps written, not run yet.
 
 Not written yet: each gets its steps when it's next.
 
-- NFS over TLS with client certificates, for every client but HA: after 12,
-  before any data moves (15). [Decided 2026-12-09](design.md#file-sharing).
-- 13, scrub, ZED and smartd alerts, and the boot check covering the pool.
-- 14, the Borg target.
-- 15, moving data from landfill.
+- 14, scrub, ZED and smartd alerts, and the boot check covering the pool.
+- 15, the Borg target.
+- 16, moving data from landfill.
 - Later: Samba for the macbook; [backing up junkyard itself](design.md#backing-up-junkyard-itself).
 
 **Tests not run yet**
@@ -75,15 +74,17 @@ Part 1, build:
 10. [Datasets](#10-datasets)
 11. [Snapshots](#11-snapshots)
 12. [NFS exports](#12-nfs-exports)
-13. [Scrub and alerts](#13-scrub-and-alerts) (not written)
-14. [Borg target](#14-borg-target) (not written)
-15. [Moving data from landfill](#15-moving-data-from-landfill) (not written)
+13. [NFS over TLS](#13-nfs-over-tls)
+14. [Scrub and alerts](#14-scrub-and-alerts) (not written)
+15. [Borg target](#15-borg-target) (not written)
+16. [Moving data from landfill](#16-moving-data-from-landfill) (not written)
 
 Part 2, upkeep:
 
 - [U1. Lifting the kernel hold](#u1-lifting-the-kernel-hold)
 - [U2. Re-binding Clevis](#u2-re-binding-clevis)
 - [U3. Trouble](#u3-trouble)
+- [U4. Replacing the NFS CA](#u4-replacing-the-nfs-ca)
 
 ---
 
@@ -1218,7 +1219,7 @@ failure alert.
 ## 12. NFS exports
 
 The server side only: junkyard starts offering the datasets. No host mounts
-anything until section 15 moves its data. The play (`junkyard.yml`, "NFS
+anything until section 16 moves its data. The play (`junkyard.yml`, "NFS
 exports") installs `nfs-utils`, turns NFSv3 off, writes the exports from
 each dataset's `nfs:` list, and opens 2049/tcp to those hosts only. Why it's
 built this way, and what it does and doesn't protect against:
@@ -1332,15 +1333,173 @@ desk is on `junk/games`'s list and not on `junk/media`'s. desk already has
 **Done when:** 12b matches, desk could write to `junk/games` with every file
 landing as 1000, and `junk/media` refused desk.
 
-## 13. Scrub and alerts
+## 13. NFS over TLS
+
+Every NFS client except HA proves who it is with a certificate, and junkyard
+proves itself to them; the traffic is encrypted. Two plays:
+
+- `nfs-tls.yml` makes the CA on desk (`~/.local/share/lab-ca/nfs/`), a key
+  on each host (it never leaves the host), a certificate for each signed on
+  desk, the `tlshd` config, and a weekly expiry alert. junkyard is the
+  server end; desk, deck, nuc and techtop the client end.
+- `junkyard.yml` adds `xprtsec=mtls` to every export except HA's.
+
+Why it's built this way: [design: File sharing](design.md#file-sharing).
+Clients mount junkyard by name (`junkyard.<domain>`), not by address: that
+name is what each client checks junkyard's certificate against.
+
+### 13a. Before the play
+
+1. **deck:** `tlshd` from the AUR. When paru shows the PKGBUILD, check its
+   source is `github.com/oracle/ktls-utils`:
+   ```
+   paru -S ktls-utils
+   ```
+2. **desk:** The Ansible collection that makes and signs certificates
+   (`community.crypto`, pinned in `requirements.yml`):
+   ```
+   cd ~/git/lab/ansible && ansible-galaxy collection install -r requirements.yml
+   ```
+
+### 13b. Deploy
+
+The plays refuse to run from 04:00 to 05:59.
+
+1. **desk:** Dry run:
+   ```
+   labup nfs-tls --check --diff
+   ```
+   Expect, in the CA play: `CA folder` and `CA private key` changed, the
+   request and certificate skipped (no key yet in a dry run). On each of the
+   five hosts: `ktls-utils and openssl` (not on deck), `tlshd folder`,
+   `Host private key`, `tlshd config` (two files), `tlshd enabled and
+   started` (an ignored error where it isn't installed yet), and the expiry
+   tasks. Signing and copying certificates are skipped in this first dry
+   run. If it stops at `Refuse to continue without tlshd on deck`, go back
+   to 13a step 1.
+2. **desk:** The real run:
+   ```
+   labup nfs-tls
+   ```
+3. **desk:** Run it again. Expect no changes (`changed=0` for every host):
+   ```
+   labup nfs-tls
+   ```
+4. **desk:** Dry run of junkyard's exports. Expect a change only in
+   `Exports`, adding `,xprtsec=mtls` to every client except HA's address,
+   plus the `Re-export` handler:
+   ```
+   labup junkyard --check --diff
+   ```
+5. **desk:** The real run:
+   ```
+   labup junkyard
+   ```
+
+### 13c. Check
+
+1. **desk:** The CA. Expect `subject=CN=lab NFS CA` and an end date about
+   ten years out:
+   ```
+   openssl x509 -in ~/.local/share/lab-ca/nfs/ca.crt -noout -subject -enddate
+   ```
+2. **desk:** Its key is yours only. Expect `-rw-------` on `ca.key`:
+   ```
+   ls -l ~/.local/share/lab-ca/nfs/
+   ```
+3. **junkyard:** Its certificate was signed by the CA. Expect `OK`:
+   ```
+   openssl verify -CAfile /etc/pki/tls/certs/lab-nfs-ca.crt /etc/pki/tls/certs/lab-nfs.crt
+   ```
+4. **junkyard:** Its names and purpose. Expect `junkyard.<domain>`,
+   `junkyard` and its address, and `TLS Web Server Authentication`:
+   ```
+   openssl x509 -in /etc/pki/tls/certs/lab-nfs.crt -noout -ext subjectAltName,extendedKeyUsage
+   ```
+5. **junkyard:** The exports. Expect `xprtsec=mtls` on every client except
+   HA's:
+   ```
+   sudo exportfs -v
+   ```
+6. **desk:** `tlshd` runs on every host. Expect `active` five times:
+   ```
+   systemctl is-active tlshd; for h in junkyard deck nuc techtop; do ssh $h systemctl is-active tlshd; done
+   ```
+7. **desk:** The expiry timer is scheduled. Expect a `NEXT` on a Monday:
+   ```
+   systemctl list-timers nfs-tls-expiry.timer
+   ```
+
+### 13d. Test from desk
+
+1. **desk:** Make a temporary mount point:
+   ```
+   sudo mkdir /mnt/junk-test
+   ```
+2. **desk:** Mount `junk/games` over TLS with desk's certificate:
+   ```
+   sudo mount -t nfs4 -o xprtsec=mtls junkyard.<domain>:/junk/games /mnt/junk-test
+   ```
+3. **desk:** Check the mount. Expect `xprtsec=mtls` in the options:
+   ```
+   findmnt /mnt/junk-test
+   ```
+4. **desk:** Write a test file:
+   ```
+   touch /mnt/junk-test/tls-test
+   ```
+5. **junkyard:** Expect `tls-test` owned by `1000 1000`:
+   ```
+   ls -ln /junk/games/
+   ```
+6. **desk:** Remove it:
+   ```
+   rm /mnt/junk-test/tls-test
+   ```
+7. **desk:** Unmount:
+   ```
+   sudo umount /mnt/junk-test
+   ```
+8. **desk:** Mount without TLS, as a machine with only desk's address would.
+   Expect it to **fail** (access or permission denied). If it mounts,
+   **stop**, unmount, and check 13c step 5:
+   ```
+   sudo mount -t nfs4 junkyard.<domain>:/junk/games /mnt/junk-test
+   ```
+9. **desk:** Mount with TLS but no client certificate (`xprtsec=tls`: the
+   client checks junkyard, but doesn't prove itself). Expect it to **fail**
+   too:
+   ```
+   sudo mount -t nfs4 -o xprtsec=tls junkyard.<domain>:/junk/games /mnt/junk-test
+   ```
+10. **desk:** Remove the mount point:
+    ```
+    sudo rmdir /mnt/junk-test
+    ```
+11. **junkyard:** The handshakes. Expect one that succeeded with desk
+    (step 2) and failures for steps 8 and 9 (the wording depends on the
+    version):
+    ```
+    journalctl -u tlshd -b --no-pager
+    ```
+12. **junkyard:** No SELinux denials for `tlshd`. Expect `<no matches>`:
+    ```
+    sudo ausearch -m avc -ts today -c tlshd
+    ```
+
+**Done when:** desk mounts and writes with `xprtsec=mtls`, both mounts
+without a client certificate are refused, and `tlshd` runs on all five hosts
+with no denials.
+
+## 14. Scrub and alerts
 
 Not written yet. Plan: [design: Alerts and checks](design.md#alerts-and-checks).
 
-## 14. Borg target
+## 15. Borg target
 
 Not written yet. Plan: [design: Borg](design.md#borg).
 
-## 15. Moving data from landfill
+## 16. Moving data from landfill
 
 Not written yet. Plan: [design: Moving data from landfill](design.md#moving-data-from-landfill).
 
@@ -1554,3 +1713,33 @@ The GRUB change in step 2 lasts for one boot only.
 
 **Done when (desk):** `ssh junkyard` works, and `labup junkyard --check`
 shows no changes.
+
+## U4. Replacing the NFS CA
+
+When the weekly alert says the CA has under 180 days left, or if its key
+(`~/.local/share/lab-ca/nfs/ca.key` on desk) may have leaked. The play
+notices certificates signed by another CA and re-signs them all; mounts
+already open keep their connection, new ones use the new certificates.
+
+1. **desk:** Move the old CA aside:
+   ```
+   mv ~/.local/share/lab-ca/nfs ~/.local/share/lab-ca/nfs.old-$(date +%F)
+   ```
+2. **desk:** Dry run. Expect the CA play to make a new key, and every host's
+   `CA certificate on the host` and `Host certificate` to change:
+   ```
+   labup nfs-tls --check --diff
+   ```
+3. **desk:** The real run:
+   ```
+   labup nfs-tls
+   ```
+4. **desk:** Test a mount as in 13d steps 1 to 7.
+5. **desk:** If the old key may have leaked, delete it now; otherwise once
+   the new CA has worked for a while:
+   ```
+   rm -r ~/.local/share/lab-ca/nfs.old-*
+   ```
+
+If a certificate doesn't change in step 2, force every host to re-sign:
+`labup nfs-tls -e nfs_tls_force_renew=true`.
