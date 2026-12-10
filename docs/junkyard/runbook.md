@@ -21,12 +21,14 @@ reboots.
 - 8, LUKS2 on the data drives: 2026-12-08.
 - 9, the pool: 2026-12-08.
 - 10, datasets: 2026-12-09.
-- 12, NFS exports: 2026-12-09.
+- 12, NFS exports: 2026-12-10 (12a was only checked on 12-09; the real
+  run was 12-10, before section 13).
+- 13, NFS over TLS: 2026-12-10.
 
 **Next**
 
-- 11, snapshots (sanoid): done 2026-12-09 except 11d (due 2026-12-10).
-- 13, NFS over TLS: steps written, not run yet.
+- 11, snapshots (sanoid): done 2026-12-09 except 11d (due the evening of
+  2026-12-10; 24 hourly snapshots only exist a full day after 11a).
 
 Not written yet: each gets its steps when it's next.
 
@@ -1461,14 +1463,14 @@ The plays refuse to run from 04:00 to 05:59.
    sudo umount /mnt/junk-test
    ```
 8. **desk:** Mount without TLS, as a machine with only desk's address would.
-   Expect it to **fail** (access or permission denied). If it mounts,
-   **stop**, unmount, and check 13c step 5:
+   Expect it to **fail** with `mount.nfs4: Operation not permitted`. If it
+   mounts, **stop**, unmount, and check 13c step 5:
    ```
    sudo mount -t nfs4 junkyard.<domain>:/junk/games /mnt/junk-test
    ```
 9. **desk:** Mount with TLS but no client certificate (`xprtsec=tls`: the
-   client checks junkyard, but doesn't prove itself). Expect it to **fail**
-   too:
+   client checks junkyard, but doesn't prove itself). Expect the same
+   `Operation not permitted`:
    ```
    sudo mount -t nfs4 -o xprtsec=tls junkyard.<domain>:/junk/games /mnt/junk-test
    ```
@@ -1476,9 +1478,13 @@ The plays refuse to run from 04:00 to 05:59.
     ```
     sudo rmdir /mnt/junk-test
     ```
-11. **junkyard:** The handshakes. Expect one that succeeded with desk
-    (step 2) and failures for steps 8 and 9 (the wording depends on the
-    version):
+11. **junkyard:** `tlshd` has no errors. Expect only `Started`/`Stopped`
+    lines and `Built from ktls-utils ...`, with no handshake lines. The
+    play sets `loglevel=0`, so successful and refused handshakes aren't
+    logged at all, and step 8's plain mount never reaches `tlshd` (nfsd
+    refuses it first). To watch handshakes while debugging, set `loglevel`
+    higher in `/etc/tlshd.conf` by hand and restart `tlshd`; the next
+    `labup nfs-tls` puts it back.
     ```
     journalctl -u tlshd -b --no-pager
     ```
