@@ -24,11 +24,13 @@ reboots.
 
 **Next**
 
-- 11, snapshots (sanoid): steps written, not run yet.
+- 11, snapshots (sanoid): done 2026-12-09 except 11d (due 2026-12-10).
+- 12, NFS exports: steps written, not run yet.
 
 Not written yet: each gets its steps when it's next.
 
-- 12, NFS exports.
+- NFS over TLS with client certificates, for every client but HA: after 12,
+  before any data moves (15). [Decided 2026-12-09](design.md#file-sharing).
 - 13, scrub, ZED and smartd alerts, and the boot check covering the pool.
 - 14, the Borg target.
 - 15, moving data from landfill.
@@ -72,7 +74,7 @@ Part 1, build:
 9. [The pool](#9-the-pool)
 10. [Datasets](#10-datasets)
 11. [Snapshots](#11-snapshots)
-12. [NFS exports](#12-nfs-exports) (not written)
+12. [NFS exports](#12-nfs-exports)
 13. [Scrub and alerts](#13-scrub-and-alerts) (not written)
 14. [Borg target](#14-borg-target) (not written)
 15. [Moving data from landfill](#15-moving-data-from-landfill) (not written)
@@ -1215,7 +1217,120 @@ failure alert.
 
 ## 12. NFS exports
 
-Not written yet. Plan: [design: File sharing](design.md#file-sharing).
+The server side only: junkyard starts offering the datasets. No host mounts
+anything until section 15 moves its data. The play (`junkyard.yml`, "NFS
+exports") installs `nfs-utils`, turns NFSv3 off, writes the exports from
+each dataset's `nfs:` list, and opens 2049/tcp to those hosts only. Why it's
+built this way, and what it does and doesn't protect against:
+[design: File sharing](design.md#file-sharing).
+
+| Dataset | Exported to |
+|---|---|
+| `junk/media` | techtop, deck |
+| `junk/bittorrent` | techtop |
+| `junk/games` | desk |
+| `junk/kiwix` | nuc |
+| `junk/syncthing` | nuc |
+| `junk/homeassistant` | HA |
+
+### 12a. Deploy
+
+The play refuses to run from 04:00 to 05:59.
+
+1. **desk:** Dry run:
+   ```
+   labup junkyard --check --diff
+   ```
+   Expect changes only in the NFS tasks: `NFS server package`, `nfs.conf
+   drop-in folder`, `NFS server settings (v4 only)`, `rpcbind and statd
+   masked` (ignored errors: not installed yet in a dry run), `Exports` (the
+   whole file in the diff: six datasets), `NFS server enabled and started`
+   (an ignored error), `Firewall, NFS from its clients only` (five hosts),
+   and the two handlers (`Restart nfs-server`, `Re-export`). `SELinux lets
+   nfsd export files read-write` shows no change: it's already on. If
+   anything else shows a change, **stop**.
+2. **desk:** The real run:
+   ```
+   labup junkyard
+   ```
+
+### 12b. Check on junkyard
+
+1. **junkyard:** The exports. Expect six lines, one per dataset in the
+   table, each with its hosts' addresses and `all_squash`:
+   ```
+   sudo exportfs -v
+   ```
+2. **junkyard:** The NFS versions on offer. Expect `-3 +4 +4.1 +4.2`:
+   ```
+   sudo cat /proc/fs/nfsd/versions
+   ```
+3. **junkyard:** The v3 helpers are off. Expect `masked` three times:
+   ```
+   systemctl is-enabled rpc-statd.service rpcbind.service rpcbind.socket
+   ```
+4. **junkyard:** Listening on 2049 and not on 111. Expect a line with `:2049`
+   and none with `:111`:
+   ```
+   sudo ss -tlnp | grep -E ':(2049|111) '
+   ```
+5. **junkyard:** The firewall. Expect five `port="2049"` rules, one per
+   client address:
+   ```
+   sudo firewall-cmd --list-rich-rules
+   ```
+
+### 12c. Test from desk
+
+desk is on `junk/games`'s list and not on `junk/media`'s. desk already has
+`nfs-utils` (the client tools).
+
+1. **desk:** Make a temporary mount point:
+   ```
+   sudo mkdir /mnt/junk-test
+   ```
+2. **desk:** Mount `junk/games`:
+   ```
+   sudo mount -t nfs4 <junkyard-ip>:/junk/games /mnt/junk-test
+   ```
+3. **desk:** Check the mount. Expect `nfs4` and `vers=4.2`, `sec=sys` in the
+   options:
+   ```
+   findmnt /mnt/junk-test
+   ```
+4. **desk:** Write a file as yourself:
+   ```
+   touch /mnt/junk-test/nfs-test
+   ```
+5. **desk:** Write a file as root:
+   ```
+   sudo touch /mnt/junk-test/nfs-root-test
+   ```
+6. **junkyard:** Both belong to 1000, root's too (`all_squash`). Expect
+   `1000 1000` on both lines:
+   ```
+   ls -ln /junk/games/
+   ```
+7. **desk:** Remove the test files:
+   ```
+   rm /mnt/junk-test/nfs-test /mnt/junk-test/nfs-root-test
+   ```
+8. **desk:** Unmount:
+   ```
+   sudo umount /mnt/junk-test
+   ```
+9. **desk:** Try a dataset desk isn't on the list for. Expect `access denied
+   by server` (and no mount):
+   ```
+   sudo mount -t nfs4 <junkyard-ip>:/junk/media /mnt/junk-test
+   ```
+10. **desk:** Remove the mount point:
+    ```
+    sudo rmdir /mnt/junk-test
+    ```
+
+**Done when:** 12b matches, desk could write to `junk/games` with every file
+landing as 1000, and `junk/media` refused desk.
 
 ## 13. Scrub and alerts
 

@@ -296,6 +296,19 @@ on SMB, unchanged; clients mount both during the move, one folder at a time.
 - Per-host isolation from the NAS access plan (`docs/nas-access-plan.md` in lab-private) comes from the per-IP exports and from Borg over SSH (below), not from SMB accounts.
 - Before qBittorrent's downloads move to junkyard: Settings → Advanced → Disk IO type **POSIX-compliant** (by hand, in its web UI). qBittorrent 5's default memory-maps files, which does badly on any network share.
 - Samba on junkyard: only for the macbook, later, no rush.
+- **How the play does it** (runbook section 12):
+  - Each dataset's `nfs:` list in `junkyard.yml` names its hosts. Their addresses come from `private_ips` in lab-private, so none are in this repo.
+  - The play writes `/etc/exports.d/lab.exports` from those lists, not ZFS's `sharenfs` property. With `sharenfs`, ZFS writes its own exports file, so one setting would be in two places. A plain exports file is also the standard RHEL way (`exportfs`, `/etc/exports.d`).
+  - NFSv4 only: `vers3=n` in `/etc/nfs.conf.d/lab.conf`, and `rpcbind` and `rpc-statd` masked (only v3 uses them), so port 111 stays closed.
+  - firewalld opens 2049/tcp to each client's address only.
+  - Options on every export: `rw,sync,no_subtree_check,sec=sys,all_squash,anonuid=1000,anongid=1000`. `sync` means a write is on disk before the client hears it's done.
+  - deck is exported to its wired address only. Over Wi-Fi or WireGuard it gets nothing, which is fine: Tdarr runs docked.
+- **What stops another machine pretending to be a client: only its IP address.** With `sec=sys` there's no login or key. junkyard checks the address a request comes from and believes the uid the client sends; `all_squash` makes that uid not matter. Anything on the LAN that takes a client's address (unplug techtop, set another machine to techtop's static IP, plug it in) gets that client's shares, read and write, as 1000. Host names play no part: the exports list addresses.
+  - What it can't do: reach a share its address isn't listed for, write as root, see anything outside the exported datasets, or touch `backups/` (Borg goes over SSH, with keys).
+  - What limits the damage: snapshots on games, syncthing and homeassistant (a fake client can't delete them). media and bittorrent have none, so whatever is deleted there is gone until it's downloaded again.
+  - Taking an address needs a cable into the switch or a device on the Wi-Fi. Inside the house, that's the same trust SMB to landfill has today: every host's SMB password sits in a root-only file on that host.
+  - **Decided 2026-12-09:** NFS over TLS with client certificates for every client but HA, set up after section 12 and before any data moves. HA stays IP-only; that limit is accepted (it only holds HA's backup tarballs, with snapshots).
+  - The options that were weighed: **NFS over TLS with client certificates** (`xprtsec=mtls`, RHEL 10's `tlshd`), where each host proves itself with a key; **Kerberos** (`sec=krb5p`), the classic answer, which needs a KDC; or 802.1X on the switch ports. HAOS can do none of these, so HA's export would stay as it is.
 - The NAS-ownership rule in lab's CLAUDE.md gets rewritten when the first host moves.
 - The share health check (`files/shares/`, deployed by `shares.yml`) gets adapted, not dropped:
   - **Recovery** (force-unmount and remount) is mostly not needed: a `hard` mount stays in place through an outage and carries on when junkyard answers again. It stays as a rare fallback.
