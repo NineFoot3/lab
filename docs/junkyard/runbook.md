@@ -21,15 +21,14 @@ reboots.
 - 8, LUKS2 on the data drives: 2026-12-08.
 - 9, the pool: 2026-12-08.
 - 10, datasets: 2026-12-09.
+- 11, snapshots (sanoid): 2026-12-10 (11a to 11c on 12-09; 11d, the
+  day's 24 hourly snapshots, on 12-10).
 - 12, NFS exports: 2026-12-10 (12a was only checked on 12-09; the real
   run was 12-10, before section 13).
 - 13, NFS over TLS: 2026-12-10.
 - 14, scrub and alerts: 2026-12-10.
 
 **Next**
-
-- 11, snapshots (sanoid): done 2026-12-09 except 11d (due the evening of
-  2026-12-10; 24 hourly snapshots only exist a full day after 11a).
 
 Not written yet: each gets its steps when it's next.
 
