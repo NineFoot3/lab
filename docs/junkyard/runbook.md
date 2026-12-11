@@ -29,10 +29,10 @@ reboots.
 
 - 11, snapshots (sanoid): done 2026-12-09 except 11d (due the evening of
   2026-12-10; 24 hourly snapshots only exist a full day after 11a).
+- 14, scrub and alerts: steps written, not run yet.
 
 Not written yet: each gets its steps when it's next.
 
-- 14, scrub, ZED and smartd alerts, and the boot check covering the pool.
 - 15, the Borg target.
 - 16, moving data from landfill.
 - Later: Samba for the macbook; [backing up junkyard itself](design.md#backing-up-junkyard-itself).
@@ -77,7 +77,7 @@ Part 1, build:
 11. [Snapshots](#11-snapshots)
 12. [NFS exports](#12-nfs-exports)
 13. [NFS over TLS](#13-nfs-over-tls)
-14. [Scrub and alerts](#14-scrub-and-alerts) (not written)
+14. [Scrub and alerts](#14-scrub-and-alerts)
 15. [Borg target](#15-borg-target) (not written)
 16. [Moving data from landfill](#16-moving-data-from-landfill) (not written)
 
@@ -1499,7 +1499,171 @@ with no denials.
 
 ## 14. Scrub and alerts
 
-Not written yet. Plan: [design: Alerts and checks](design.md#alerts-and-checks).
+junkyard starts telling you when the pool or a drive goes wrong, through
+Pushover ("Junkyard Dawg"). The play's role `junkyard_monitoring` sets up:
+
+- **Scrub:** OpenZFS's `zfs-scrub-monthly@junk.timer`, the 1st of the month
+  at 00:00 (plus up to an hour). ZFS reads and checks every stored block and
+  repairs bad ones from the other drive.
+- **ZED** (ZFS Event Daemon, already running): its `zed.rc` now sends its
+  notices through `junkyard-zed-notify` to Pushover.
+- **smartd** (already running): `smartd.conf` names the drives by port,
+  schedules self-tests, and runs `junkyard-smartd-notify` on a problem. smartd
+  is confined by SELinux and may not use the network, so that script leaves
+  the alert in `/var/lib/smartmontools/alerts/`, and a systemd path unit
+  sends it.
+- **Hourly health check** (`junkyard-health.timer`): sanoid's snapshots are
+  recent, and the drives' temperature notice.
+- **Boot check:** now also checks `junk` is imported and `ONLINE`.
+- **Watching the watchers:** if ZED, smartd, the sender or the health check
+  fails, `junkyard-alert@` says so.
+
+| Event | From | Priority |
+|---|---|---|
+| A drive faulted, degraded or removed; a read or checksum error | ZED | 1 |
+| A scrub found problems | ZED | 1 |
+| A scrub finished clean | ZED | -1 (quiet) |
+| A resilver finished on a healthy pool | ZED | 0 |
+| SMART health failing, pending, reallocated or uncorrectable sectors up, a self-test failed | smartd | 1 |
+| A drive at 50 °C or more | smartd | 1 |
+| A drive at 45 °C or more | health check | 0 |
+| Snapshots late / missing | health check | 0 / 1 |
+| The pool isn't imported or `ONLINE` at boot | boot check | 1 |
+
+Self-tests: short every Sunday at 02:00; long (about a day each on 16 TB)
+on the 15th for the drive on port 5 and the 16th for port 6, at 03:00. Why
+all of it: [design: Alerts and checks](design.md#alerts-and-checks).
+
+### 14a. Deploy
+
+The play refuses to run from 04:00 to 05:59.
+
+1. **desk:** Dry run:
+   ```
+   labup junkyard --check --diff
+   ```
+   Expect changes in `junkyard_monitoring` (the scrub timer, the scripts,
+   the drop-ins, `zed.rc`, the spool folders, `smartd` options and
+   `smartd.conf`, the units), `Boot check script` and `Alert and watcher
+   units` (the boot check's pool test), and the `Restart ZED` and `Restart
+   smartd` handlers. `Watchers enabled and started` may show an ignored
+   error for the units that don't exist yet. If it stops at `Refuse to
+   continue with a missing drive path`, a drive's port differs from
+   `junkyard_smart_data_drives` in `host_vars/junkyard.yml`.
+2. **desk:** The real run:
+   ```
+   labup junkyard
+   ```
+3. **desk:** Run it again. Expect `changed=0`:
+   ```
+   labup junkyard
+   ```
+
+### 14b. Check
+
+1. **junkyard:** The watchers run. Expect `active` three times:
+   ```
+   systemctl is-active zfs-zed smartd junkyard-smart-alert.path
+   ```
+2. **junkyard:** The timers. Expect the scrub's `NEXT` on the 1st of next
+   month and the health check's within the hour:
+   ```
+   systemctl list-timers zfs-scrub-monthly@junk.timer junkyard-health.timer
+   ```
+3. **junkyard:** smartd's test schedule. Expect both data drives with short
+   tests on Sundays at 02:00 and a long test on the 15th and the 16th, at
+   03:00, and the NVMe drive with none:
+   ```
+   sudo smartd -q showtests
+   ```
+4. **junkyard:** The spool has smartd's SELinux type. Expect
+   `fsdaemon_var_lib_t`:
+   ```
+   sudo ls -Zd /var/lib/smartmontools/alerts
+   ```
+
+### 14c. Test every alert path
+
+Each step should end with a Pushover from Junkyard Dawg. A quiet one
+(priority -1) makes no sound: look in the app.
+
+1. **junkyard:** A scrub. The pool is nearly empty, so it takes seconds;
+   `-w` waits for it. Expect a quiet Pushover, `ZFS scrub_finish event for
+   junk`, with `scrub repaired 0B ... with 0 errors`:
+   ```
+   sudo zpool scrub -w junk
+   ```
+2. **junkyard:** A device fault, on a throwaway pool made of two files, so
+   `junk` is never touched. Make the files:
+   ```
+   sudo truncate -s 256M /var/tmp/zedtest-a /var/tmp/zedtest-b
+   ```
+3. **junkyard:** Make the pool (`cachefile=none`: never imported at boot;
+   `-m none`: nothing mounted):
+   ```
+   sudo zpool create -o cachefile=none -m none zedtest mirror /var/tmp/zedtest-a /var/tmp/zedtest-b
+   ```
+4. **junkyard:** Fault one side (`-f` marks it `FAULTED`, as a dying drive
+   would be). Expect a priority 1 Pushover within seconds, `ZFS device fault
+   for pool zedtest`:
+   ```
+   sudo zpool offline -f zedtest /var/tmp/zedtest-a
+   ```
+5. **junkyard:** Remove the test pool:
+   ```
+   sudo zpool destroy zedtest
+   ```
+6. **junkyard:** Remove its files:
+   ```
+   sudo rm /var/tmp/zedtest-a /var/tmp/zedtest-b
+   ```
+7. **desk:** smartd's path, and the temperature notice, with two temporary
+   settings: smartd sends a test alert per drive when it starts, and the
+   notice limit drops to 25 °C. Expect `smartd.conf` and the health script
+   changed, then `Restart smartd`:
+   ```
+   labup junkyard --tags monitoring -e junkyard_smart_test=true -e junkyard_temp_notice=25
+   ```
+   Expect three priority 0 Pushovers, `SMART EmailTest on` `junk-a`,
+   `junk-b` and `the boot SSD`. They prove the whole chain: smartd, its
+   hook inside SELinux, the spool, the sender.
+8. **junkyard:** The spool emptied. Expect no output:
+   ```
+   sudo ls /var/lib/smartmontools/alerts
+   ```
+9. **junkyard:** The health check, with the 25 °C limit. Expect two priority
+   0 Pushovers, `junk-a at <n> °C` and `junk-b at <n> °C` (none for a drive
+   that's asleep):
+   ```
+   sudo systemctl start junkyard-health.service
+   ```
+10. **desk:** Back to the real settings. Expect `smartd.conf` and the health
+    script changed again, `Restart smartd`, and no test alerts:
+    ```
+    labup junkyard --tags monitoring
+    ```
+11. **junkyard:** The boot check, run by hand (it also runs at every boot).
+    Expect `status=0/SUCCESS` and no Pushover:
+    ```
+    sudo systemctl start junkyard-boot-check.service && systemctl status junkyard-boot-check.service --no-pager
+    ```
+12. **junkyard:** No SELinux denials for smartd's domain. Expect
+    `<no matches>`:
+    ```
+    sudo ausearch -m avc -ts today -se fsdaemon_t
+    ```
+13. **junkyard:** Nothing failed. Expect `0 loaded units listed`:
+    ```
+    systemctl --failed
+    ```
+
+The two temperature notices from step 9 are cleared by the next hourly run
+(the drives are under 42 °C). If a step's Pushover never comes, check
+`journalctl -u zfs-zed -b` (ZED), `journalctl -u smartd -u
+junkyard-smart-alert -b` (smartd), or `journalctl -u junkyard-health -b`.
+
+**Done when:** every step's Pushover arrived at the right priority, the
+spool is empty, no denials, and `changed=0` on a normal run.
 
 ## 15. Borg target
 

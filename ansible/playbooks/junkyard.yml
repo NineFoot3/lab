@@ -6,7 +6,8 @@
 # kmod watcher, failed units), authorized_keys, SSH hardening, /home and
 # /tmp mount options, the home LV size, the data drives in crypttab,
 # zfs-dracut (releases the pool at shutdown), the pool's datasets with their
-# SELinux label and folder owners, snapshots (sanoid), NFS exports, Cockpit,
+# SELinux label and folder owners, snapshots (sanoid), NFS exports, the scrub,
+# ZED and smartd alerts, the hourly health check, Cockpit,
 # node-exporter, firewalld.
 #
 #   labup junkyard --check --diff
@@ -67,5 +68,6 @@
     - { role: junkyard_datasets, tags: [datasets] }  # pool properties, datasets, SELinux label
     - { role: junkyard_sanoid, tags: [sanoid] }      # snapshots
     - { role: junkyard_nfs, tags: [nfs] }            # NFSv4 exports
+    - { role: junkyard_monitoring, tags: [monitoring] }  # scrub, ZED, smartd, health check
     - { role: junkyard_services, tags: [services] }  # Cockpit, node-exporter
     - { role: junkyard_firewall, tags: [firewall] }  # firewalld (last: SSH check after)

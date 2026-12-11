@@ -1,0 +1,20 @@
+---
+# junkyard_monitoring (runbook section 14; design.md, "Alerts and checks").
+# Which drives smartd watches: junkyard_smart_data_drives and
+# junkyard_smart_boot_drive in host_vars/junkyard.yml.
+
+# Drive temperatures, in °C. Toshiba rates the MG08 for 55. At the notice
+# limit junkyard-health sends priority 0 (smartd only logs it); at the
+# critical limit smartd sends priority 1.
+junkyard_temp_notice: 45
+junkyard_temp_crit: 50
+
+# smartd's short self-test, every Sunday at 02:00 (smartd's -s syntax:
+# type/month/day/weekday/hour; 7 is Sunday). Each data drive's long test
+# day is in host_vars, at junkyard_smart_long_hour.
+junkyard_smart_short: S/../../7/02
+junkyard_smart_long_hour: "03"
+
+# true for one run only (runbook 14c): smartd sends one test alert per drive
+# when it starts. Never left on.
+junkyard_smart_test: false

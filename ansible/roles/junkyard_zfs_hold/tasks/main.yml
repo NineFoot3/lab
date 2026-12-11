@@ -152,13 +152,15 @@
       # =====================================================
 
       # Source: lab repo, ansible/roles/junkyard_zfs_hold/tasks/main.yml (playbooks/junkyard.yml)
-      # At boot: is the pinned kernel running, and does ZFS load? A priority 1
-      # Pushover if not. (The pool import check comes with the pool.)
+      # At boot: is the pinned kernel running, does ZFS load, and is the pool
+      # imported and ONLINE? A priority 1 Pushover if not.
       expected="{{ junkyard_boot_kernel }}"
       # (No bash array length here: its syntax opens a Jinja comment.)
       problems=""
       [ "$(uname -r)" = "$expected" ] || problems+="Booted $(uname -r), expected $expected."$'\n'
       modprobe zfs 2>/dev/null || problems+="The zfs module won't load."$'\n'
+      health="$(/usr/sbin/zpool list -H -o health {{ junkyard_pool }} 2>/dev/null)"
+      [ "$health" = ONLINE ] || problems+="Pool {{ junkyard_pool }} is ${health:-not imported}."$'\n'
       if [ -n "$problems" ]; then
           printf '%sRunbook U1.\n' "$problems" \
               | /usr/local/bin/pushover -a junkyard -p 1 -t "junkyard boot check failed"

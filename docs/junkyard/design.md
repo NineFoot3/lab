@@ -281,7 +281,7 @@ sanoid is to ZFS what Snapper's timeline is to btrfs.
 - **Only its own snapshots are pruned:** sanoid deletes only `autosnap_*` snapshots past their count. One made by hand (`zfs snapshot junk/storage@before-cleanup`) stays until it's destroyed by hand.
 - **Restoring a file:** every dataset has a hidden `.zfs/snapshot/<name>/` folder, read-only, with the whole dataset as it was. Copy the file back out. Over NFS the same folder is visible to clients. Rolling a whole dataset back (`zfs rollback`) is rarely what's wanted: it destroys everything newer.
 - **What it costs:** a snapshot holds the blocks that changed or were deleted since it was taken. Deleting a big file from a snapshotted dataset frees no space until the last snapshot holding it expires (up to 4 weeks with these counts). That's the reason media and downloads get none.
-- **Not done yet:** alerts when snapshots stop being taken (`sanoid --monitor-snapshots`) go with section 14. Copying snapshots to another drive (`zfs send`, or upstream's syncoid) belongs with [backing up junkyard itself](#backing-up-junkyard-itself).
+- **Alerts when snapshots stop being taken:** `sanoid --monitor-snapshots` in the hourly health check ([Alerts and checks](#alerts-and-checks)). Copying snapshots to another drive (`zfs send`, or upstream's syncoid) belongs with [backing up junkyard itself](#backing-up-junkyard-itself).
 
 ## File sharing
 
@@ -332,22 +332,50 @@ on SMB, unchanged; clients mount both during the move, one folder at a time.
 
 ## Alerts and checks
 
+Decided 2026-12-10 (runbook section 14, role `junkyard_monitoring`). Three
+watchers, because each sees something the others don't: **smartd** sees a
+drive's own health (the earliest warning: pending sectors rise before data
+is lost), a **scrub** finds silent corruption and unread bad spots, and
+**ZED** reports what ZFS meets the moment it happens. The drives are used
+(about 31,700 and 39,700 hours at burn-in), so the first change in their
+counters matters.
+
 - **Pushover:** an app "Junkyard Dawg", `vault_pushover_token_junkyard` in
   junkyard's vault (lab-private), sent with `pushover -a junkyard`. Used by
-  ZED, smartd, the boot check, the hold watcher and dnf-automatic failures.
-- **Scrub:** OpenZFS's `zfs-scrub-monthly@junk.timer`, with a drop-in moving
-  it to the 1st of the month at 10:00, clear of 04:00 to 05:59.
-- **ZED:** a `zed.rc` template. `ZED_EMAIL_PROG` points at
-  `/usr/local/bin/pushover` (`-a junkyard`), so the token stays in
-  `/etc/pushover.conf`. `ZED_NOTIFY_VERBOSE=1`, so scrub results are reported
-  too.
-- **smartd:** `smartd.conf` with daily short tests and monthly long tests
-  (about a day each on 16 TB, the two disks on different days, not during the
-  scrub), plus an `-M exec` Pushover hook. smartd runs confined
-  (`fsdaemon_t`), so expect SELinux denials for the hook: test it, then ship
-  a small reviewed policy module.
-- **The boot check** (today: the pinned kernel, `zfs` loads) also checks the
-  pool imported.
+  ZED, smartd, the health check, the boot check, the hold watcher and
+  failed units. Priorities as in the rest of the lab: 1 for a problem
+  (through quiet hours), 0 for something to look at, -1 for good news that
+  only proves the monitoring is alive (a clean scrub). Nothing uses 2.
+- **Scrub:** monthly, OpenZFS's own `zfs-scrub-monthly@junk.timer` (the 1st
+  at 00:00, plus up to an hour), the usual advice for enterprise drives.
+  Once the pool is full a scrub takes many hours and may still run during
+  the 04:00 backups; they'd only be slower.
+- **ZED:** a `zed.rc` template. ZED's mail hook (`ZED_EMAIL_PROG`) points at
+  `junkyard-zed-notify`, which sends Pushover, so the token stays in
+  `/etc/pushover.conf` (not ZED's built-in Pushover settings, which would
+  put it in `zed.rc`) and the priority depends on the event. ZED's stock
+  zedlets still decide what's worth reporting. `ZED_NOTIFY_VERBOSE=1` (clean
+  scrubs too) and `ZED_NOTIFY_DATA=1` (read and checksum errors).
+- **smartd:** one line per drive, by port (`/dev/disk/by-path`; by-id names
+  contain the serials). Short self-test weekly (Sunday 02:00); long test
+  monthly, the 15th and the 16th at 03:00, two weeks from the scrub and one
+  drive per day, so one side of the mirror is always at full speed.
+  Temperature: critical at 50 °C (smartd, priority 1), a notice at 45 °C
+  (Toshiba's limit is 55). smartd's own lower limit only writes a log line,
+  so the notice comes from the health check.
+- **smartd and SELinux:** smartd runs as `fsdaemon_t`, and so does any
+  script it starts. Fedora's policy (`smartmon.te`) gives that domain no
+  outbound TCP, so a hook calling Pushover would be denied. It may manage
+  files under `/var/lib/smartmontools` (`fsdaemon_var_lib_t`), so the hook
+  only writes the alert there; `junkyard-smart-alert.path` (systemd, not
+  confined) sends it. Chosen over a local policy module: no change to
+  smartd's confinement at all.
+- **Health check** (hourly): `sanoid --monitor-snapshots` with sanoid's
+  default limits (catches sanoid stopping), and the 45 °C notice. Each
+  problem alerts once until it clears; the record is in `/run`.
+- **The boot check** also checks the pool is imported and `ONLINE`.
+- **Watching the watchers:** `OnFailure=junkyard-alert@` on ZED, smartd, the
+  sender and the health check. A silent watcher looks the same as all well.
 
 ## Borg
 

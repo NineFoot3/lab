@@ -3,12 +3,13 @@
 # =====================================================
 
 # Source: lab repo, ansible/roles/junkyard_alerts/files/junkyard-boot-check.service (playbooks/junkyard.yml)
-# Once per boot: the pinned kernel is running and ZFS loads
-# (/usr/local/libexec/junkyard-boot-check sends the alert itself).
+# Once per boot: the pinned kernel is running, ZFS loads, and the pool is
+# imported and ONLINE (/usr/local/libexec/junkyard-boot-check sends the
+# alert itself). After zfs.target: the pool import has had its chance.
 [Unit]
-Description=junkyard boot check (pinned kernel, ZFS)
+Description=junkyard boot check (pinned kernel, ZFS, pool)
 Wants=network-online.target
-After=network-online.target
+After=network-online.target zfs.target
 
 [Service]
 Type=oneshot

@@ -57,3 +57,15 @@ junkyard_datasets:
 
 # Every host that appears in some dataset's nfs: list.
 junkyard_nfs_clients: "{{ junkyard_datasets | selectattr('nfs', 'defined') | map(attribute='nfs') | flatten | unique | sort }}"
+
+# The drives smartd watches (runbook section 14), by the port they're
+# plugged into (/dev/disk/by-path): the by-id names contain the serials.
+# Moving a drive to another port means changing its path here; the play
+# stops if a path is missing. long_test_day: the day of the month of its
+# long self-test (about a day on 16 TB), the two on different days so one
+# side of the mirror is always at full speed, two weeks from the scrub (1st).
+junkyard_smart_data_drives:
+  - { path: "/dev/disk/by-path/pci-0000:00:17.0-ata-5", long_test_day: 15 }
+  - { path: "/dev/disk/by-path/pci-0000:00:17.0-ata-6", long_test_day: 16 }
+# The boot SSD (NVMe): health and error log only.
+junkyard_smart_boot_drive: "/dev/disk/by-path/pci-0000:01:00.0-nvme-1"
