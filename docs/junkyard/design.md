@@ -258,7 +258,7 @@ What the play sets (runbook section 10):
 | Datasets | `junk/<name>`, mounted at `/junk/<name>`; `recordsize=1M` on `media` only |
 | Mounted check | Stops the play if a dataset isn't mounted, so the next tasks can't write into `/junk` on the root disk instead |
 | SELinux | `/junk(/.*)?` labeled `public_content_rw_t`, the type for files that sharing services read and write. Left alone, `/junk` would be `etc_runtime_t` and each dataset `default_t` |
-| Top folders | Owned by 1000:1000, mode 0755 (NFS squashes every write to 1000). `backups/<host>`: root, 0700, until Borg moves (the owner is decided then) |
+| Top folders | Owned by 1000:1000, mode 0755 (NFS squashes every write to 1000). `backups/<host>`: its Borg account `borg-<host>`, 0700 ([Borg](#borg)) |
 | Relabel | `restorecon -R /junk`, only when the rule or a dataset is new |
 
 Removing a dataset from the play's list never destroys it; that's only by hand.
@@ -379,19 +379,50 @@ counters matters.
 
 ## Borg
 
-Recommendation for moving the Borg repos from landfill:
+Decided 2026-12-11 (runbook section 15):
 
-- Clients back up to a `borg` user on junkyard over SSH, not CIFS.
-- Each host gets its own key, restricted with `command="borg serve --restrict-to-repository /junk/backups/<host>/borg",restrict`.
-- junkyard snapshots the backup datasets (ZFS) where clients can't reach the snapshots. A compromised host can wreck its live repo but not yesterday's snapshot. That replaces Hyper Backup's protection.
-- No append-only mode: pruning would then need every passphrase on junkyard.
-- Migration, one host at a time (pi4 first):
-  1. Copy the repo from landfill.
-  2. Make `REPO` per host in `borg.yml`.
-  3. One run with `BORG_RELOCATED_REPO_ACCESS_IS_OK=yes`. The script sets `no`, which blocks the first access after a move.
-  4. Keep landfill's copy read-only for a few weeks.
-- Versions: EPEL 10 has borgbackup 1.4.5; check what deck (CachyOS) has.
-- Inventory: junkyard joins `borg_hosts` then (pushover, borg schedule, and an entry kept out of `shares_hosts`).
+- **Over SSH, not CIFS.** Each host backs up to junkyard as its own
+  account, `borg-<host>` (fixed uid/gid 850 to 854). The account owns only
+  `/junk/backups/<host>` (0700). Chosen over one shared `borg` account:
+  isolation then rested on each key's restriction alone; with one account
+  per host, Unix permissions still keep a host out of the others' repos if
+  a restriction were ever wrong.
+- **One key per host,** made on the host (`/root/.ssh/borg-junkyard`), its
+  public half written to junkyard by `borg.yml` with
+  `command="borg serve --restrict-to-repository /junk/backups/<host>/borg",restrict`.
+  The key files are root-owned under `/etc/ssh/lab-borg-keys/`, and sshd
+  reads only those for the Borg accounts (`Match User borg-*`), so an
+  account can't add a key from its own home. junkyard's host key is read
+  over Ansible's connection into a known_hosts file used only by Borg.
+- **Snapshots protect the repos** (`backups` template: 7 daily, 4 weekly).
+  A compromised host can wreck its live repo but not yesterday's snapshot,
+  which replaces Hyper Backup's protection. Rolling a repo back to a
+  snapshot leaves the host's Borg cache newer than the repo: delete the
+  host's cache (`/root/.cache/borg/<repo id>`) before its next run.
+- **No append-only mode:** pruning would then need every passphrase on
+  junkyard.
+- **A refquota per host** (pi4 25G, nuc 50G, deck 150G, techtop 200G, desk
+  500G; 5 to 10 times today's size), so one runaway host can't fill the
+  pool. `refquota`, not `quota`: the snapshots of pruned data don't count
+  against it.
+- **History kept:** the repos (about 80 GB) are copied from landfill over a
+  temporary read-only CIFS mount, with the same keys and passphrases. A
+  host's copy and switch happen in one sitting, between backups; one run
+  with `LAB_BORG_RELOCATED_OK=yes` accepts the new place.
+- **Rollout:** pi4 first, alone; the other four together once pi4's nightly
+  backup has worked. landfill's copies stay untouched as the fallback until
+  landfill is emptied.
+- **Missed backups:** junkyard's hourly health check alerts if a repo
+  hasn't been written for 36 hours (deck: 8 days, it travels). Each host
+  already alerts on its own failures, but a host whose timer stopped
+  sends nothing.
+- Versions: junkyard has EPEL 10's borgbackup 1.4.5; nuc, pi4 and techtop
+  1.4.0, deck 1.4.5. Any 1.4 client works with a 1.4 server.
+- Not yet: junkyard backing itself up ([below](#backing-up-junkyard-itself)),
+  and joining `borg_hosts`. The non-Borg folders in each host's folder on
+  landfill (pi4's `certs/`, techtop's `audiobookshelf_metadata/`, deck's
+  `tdarr flows/`) are section 16's: they can't share `backups/<host>`,
+  which only its Borg account can reach, so they need a dataset of their own.
 
 ## Moving data from landfill
 

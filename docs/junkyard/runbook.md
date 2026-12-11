@@ -30,9 +30,10 @@ reboots.
 
 **Next**
 
+- 15, the Borg target: steps written, not run yet.
+
 Not written yet: each gets its steps when it's next.
 
-- 15, the Borg target.
 - 16, moving data from landfill.
 - Later: Samba for the macbook; [backing up junkyard itself](design.md#backing-up-junkyard-itself).
 
@@ -77,7 +78,7 @@ Part 1, build:
 12. [NFS exports](#12-nfs-exports)
 13. [NFS over TLS](#13-nfs-over-tls)
 14. [Scrub and alerts](#14-scrub-and-alerts)
-15. [Borg target](#15-borg-target) (not written)
+15. [Borg target](#15-borg-target)
 16. [Moving data from landfill](#16-moving-data-from-landfill) (not written)
 
 Part 2, upkeep:
@@ -1671,7 +1672,236 @@ spool is empty, no denials, and `changed=0` on a normal run.
 
 ## 15. Borg target
 
-Not written yet. Plan: [design: Borg](design.md#borg).
+The hosts' Borg repos move from landfill to junkyard, history and all, and
+the hosts back up to junkyard over SSH instead of to landfill over CIFS.
+
+- **One account per host** on junkyard, `borg-<host>` (fixed uid/gid 850 to
+  854, `junkyard_borg_users` in `host_vars/junkyard.yml`). It owns only
+  `/junk/backups/<host>` (mode 0700), so even a mistake in a key's
+  restriction can't reach another host's repo.
+- **One key per host,** made on the host by `borg.yml` (root's
+  `/root/.ssh/borg-junkyard`; the private half never leaves it). Its public
+  half goes into a root-owned file on junkyard,
+  `/etc/ssh/lab-borg-keys/borg-<host>`, with
+  `command="borg serve --restrict-to-repository /junk/backups/<host>/borg",restrict`:
+  that key can run nothing else. sshd reads only that file for these
+  accounts (`10-lab-borg.conf`).
+- **junkyard's host key** goes into the host's own known_hosts file for
+  Borg, read over Ansible's connection (no `ssh-keyscan`).
+- **A refquota on each `backups/<host>`** (pi4 25G, nuc 50G, deck 150G,
+  techtop 200G, desk 500G), so one runaway host can't fill the pool.
+  Today's repos are 0.2 to 48 GB.
+- **Snapshots** of each `backups/<host>` (template `backups`, since section
+  11): a host that wrecks its live repo can't touch yesterday's snapshot.
+- **The hourly health check** alerts (priority 1) if a repo on junkyard
+  hasn't been written for 36 hours (deck: 8 days). A host whose timer
+  stopped sends nothing itself.
+- The backup scripts, schedule, prune rules and alerts don't change. Only
+  where the repo is.
+
+pi4 goes first, alone (15c). The other four follow once pi4's nightly
+backup has worked (15d). Each host's copy and switch happen in one sitting:
+a backup to landfill between the copy and the switch would leave two
+different repos with the same ID. landfill's copies stay as they are, as
+the fallback, until landfill is emptied (section 16). Why all of it:
+[design: Borg](design.md#borg).
+
+### 15a. Deploy junkyard's side
+
+The play refuses to run from 04:00 to 05:59.
+
+1. **desk:** Dry run:
+   ```
+   labup junkyard --check --diff
+   ```
+   Expect changes:
+   - `sshd hardening drop-in` (`AllowUsers richard borg-*`);
+   - `Datasets` (the refquotas) and `Owner and mode of each dataset's top
+     folder` (the five `backups/<host>`);
+   - in `junkyard_borg`: the two packages, the groups, the accounts, the
+     keys folder and `10-lab-borg.conf`;
+   - `Health check script` (the Borg check);
+   - the `Reload sshd` handler.
+2. **desk:** The real run:
+   ```
+   labup junkyard
+   ```
+3. **desk:** Run it again. Expect `changed=0`:
+   ```
+   labup junkyard
+   ```
+
+### 15b. Check
+
+1. **junkyard:** pi4's account. Expect uid and gid 851, home
+   `/junk/backups/pi4`, shell `/bin/bash`:
+   ```
+   getent passwd borg-pi4
+   ```
+2. **junkyard:** Its folder. Expect owner `borg-pi4`, mode `drwx------`:
+   ```
+   sudo ls -ld /junk/backups/pi4
+   ```
+3. **junkyard:** The refquotas. Expect 25G, 50G, 150G, 200G and 500G, and
+   `none` on `junk/backups` itself:
+   ```
+   zfs get -r -o name,value refquota junk/backups
+   ```
+4. **junkyard:** sshd's settings for a Borg account. Expect
+   `/etc/ssh/lab-borg-keys/%u`, `permittty no` and `disableforwarding yes`:
+   ```
+   sudo sshd -T -C user=borg-pi4,host=x,addr=192.0.2.1 | grep -iE '^(authorizedkeysfile|permittty|disableforwarding)'
+   ```
+5. **junkyard:** The same for richard, unchanged. Expect
+   `.ssh/authorized_keys`, `permittty yes` and `disableforwarding no`:
+   ```
+   sudo sshd -T -C user=richard,host=x,addr=192.0.2.1 | grep -iE '^(authorizedkeysfile|permittty|disableforwarding)'
+   ```
+
+### 15c. Move pi4
+
+Do all of 15c in one sitting, outside 04:00 to 05:59, and not Thursday
+07:00 to 09:30 (the weekly checks). `<NAS account>` is the Synology account
+the hosts mount the shares with; `<landfill IP>` and `<junkyard IP>` are in
+lab-private (`private_ips`).
+
+1. **pi4:** Borg isn't running. Expect `inactive` twice:
+   ```
+   systemctl is-active borg-backup.service borg-check.service
+   ```
+2. **junkyard:** Mount landfill's `backups` share, read-only, on `/mnt`.
+   It asks for the NAS account's password:
+   ```
+   sudo mount -t cifs -o ro,vers=3,username=<NAS account> //<landfill IP>/backups /mnt
+   ```
+3. **junkyard:** pi4's repo is there. Expect `config`, `data`, `hints.<n>`,
+   `index.<n>`, `integrity.<n>`, `nonce` and `README`, with the last
+   backup's date on `integrity.<n>`:
+   ```
+   ls -l /mnt/pi4/borg
+   ```
+4. **junkyard:** Copy it. `-rt` copies the files and their times only: not
+   landfill's owners, modes or SELinux labels, which are fixed next:
+   ```
+   sudo rsync -rt --info=progress2 /mnt/pi4/borg /junk/backups/pi4/
+   ```
+5. **junkyard:** Give it to pi4's account:
+   ```
+   sudo chown -R borg-pi4:borg-pi4 /junk/backups/pi4/borg
+   ```
+6. **junkyard:** Only that account may read it:
+   ```
+   sudo chmod -R go-rwx /junk/backups/pi4/borg
+   ```
+7. **junkyard:** The SELinux label. New files take the folder's label, so
+   expect no output:
+   ```
+   sudo restorecon -R -v /junk/backups/pi4
+   ```
+8. **junkyard:** The copy matches. Expect no output:
+   ```
+   sudo diff -rq /mnt/pi4/borg /junk/backups/pi4/borg
+   ```
+9. **desk:** Dry run of the switch:
+   ```
+   labup borg --limit pi4 --check --diff
+   ```
+   Expect changes: root's `.ssh` folder (if new), `SSH key for junkyard`,
+   `Trust junkyard's host key`, both scripts (`LAB_BORG_REPO`,
+   `LAB_BORG_RELOCATED_OK`) and both wrappers (the junkyard repo in place
+   of the mount check). `This host's key on junkyard` is skipped: in a dry
+   run the key doesn't exist yet.
+10. **desk:** The real run:
+    ```
+    labup borg --limit pi4
+    ```
+11. **desk:** Run it again. Expect `changed=0`:
+    ```
+    labup borg --limit pi4
+    ```
+12. **pi4:** The first backup to junkyard, by hand. `LAB_BORG_RELOCATED_OK=yes`
+    lets Borg accept the repo's new place once, and remember it. It stops
+    and restarts pi4's labeled containers, like the nightly run. Expect
+    `0` at the end:
+    ```
+    sudo LAB_BORG_RELOCATED_OK=yes /usr/local/bin/borg-backup.sh; echo $?
+    ```
+13. **pi4:** The log. Expect a warning that the repo was previously at
+    `/mnt/backups/borg`, the archive's stats, and `Backup complete`:
+    ```
+    journalctl -t borg-backup --since -15min --no-pager
+    ```
+14. **junkyard:** The repo was written. Expect an `integrity.<n>` with a
+    higher `<n>` than step 3's, dated now:
+    ```
+    sudo ls -l /junk/backups/pi4/borg
+    ```
+15. **pi4:** Reading it back works: decrypts and lists the last three
+    archives, newest dated today:
+    ```
+    sudo bash -c 'BORG_KEY_FILE=/root/.config/borg/keys/pi4-borg.key BORG_PASSCOMMAND="cat /root/.borg-passphrase" BORG_RSH="ssh -i /root/.ssh/borg-junkyard -o IdentitiesOnly=yes -o UserKnownHostsFile=/root/.ssh/borg-junkyard.known_hosts" borg list --last 3 ssh://borg-pi4@<junkyard IP>/junk/backups/pi4/borg'
+    ```
+16. **pi4:** The key reaches nothing else. Expect an error that the path
+    isn't allowed (`PathNotAllowed`), not a repo:
+    ```
+    sudo bash -c 'BORG_RSH="ssh -i /root/.ssh/borg-junkyard -o IdentitiesOnly=yes -o UserKnownHostsFile=/root/.ssh/borg-junkyard.known_hosts" borg info ssh://borg-pi4@<junkyard IP>/junk/backups/techtop/borg'
+    ```
+17. **pi4:** And it can't run a command. Expect no file list; the forced
+    `borg serve` ends at once (input is empty):
+    ```
+    sudo ssh -i /root/.ssh/borg-junkyard -o IdentitiesOnly=yes -o UserKnownHostsFile=/root/.ssh/borg-junkyard.known_hosts borg-pi4@<junkyard IP> ls / </dev/null
+    ```
+18. **junkyard:** Unmount landfill:
+    ```
+    sudo umount /mnt
+    ```
+
+The next morning:
+
+19. **pi4:** The 04:00 backup ran on its own. Expect `Backup complete`, and
+    no relocation warning this time:
+    ```
+    journalctl -t borg-backup --since today --no-pager
+    ```
+20. **junkyard:** Last night's snapshot exists (sanoid's daily). Expect a
+    `junk/backups/pi4@autosnap_<date>_daily`:
+    ```
+    zfs list -H -t snapshot -o name junk/backups/pi4
+    ```
+
+No Pushover from either night means it worked: Borg alerts only on
+problems, and junkyard's health check only on a repo left unwritten for 36
+hours. On the next Thursday, `journalctl -t borg-check --since today` on
+pi4 should end in `borg check completed successfully`.
+
+### 15d. Move the rest
+
+After 15c's next-morning steps. techtop, nuc, deck and desk move together, in
+one sitting (copying all four is about 80 GB, a few minutes). deck must be
+docked, as always for Borg.
+
+1. **desk:** In `ansible/playbooks/borg.yml`, set
+   `borg_junkyard_hosts: [pi4, techtop, nuc, deck, desk]` (nvim), and
+   commit it.
+2. For each of techtop, nuc, deck and desk: 15c steps 1 to 8, with the
+   host's name in place of `pi4`.
+3. **desk:** Dry run, then the real run, then `changed=0`, as in 15c steps 9
+   to 11:
+   ```
+   labup borg --limit techtop,nuc,deck,desk --check --diff
+   ```
+4. For each host: 15c steps 12 to 15 (deck's key file is
+   `deck-borg.key`, and so on).
+5. **junkyard:** Unmount landfill:
+   ```
+   sudo umount /mnt
+   ```
+6. The next morning: 15c steps 19 and 20 for each host.
+
+**Done when:** every host's nightly backup and Thursday check run against
+junkyard without an alert, and each `backups/<host>` has its daily
+snapshots. landfill's `backups` share is no longer written to; it's
+removed with the rest of landfill (section 16).
 
 ## 16. Moving data from landfill
 

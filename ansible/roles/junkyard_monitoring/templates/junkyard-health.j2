@@ -5,11 +5,13 @@
 
 # Source: lab repo, ansible/roles/junkyard_monitoring/templates/junkyard-health.j2 (playbooks/junkyard.yml)
 # /usr/local/libexec/junkyard-health, hourly (junkyard-health.timer).
-# Two checks that ZED and smartd don't make:
+# Checks that ZED and smartd don't make:
 #   1. sanoid --monitor-snapshots: is every dataset's newest snapshot recent
 #      enough? Catches sanoid itself stopping.
 #   2. Drive temperatures at or over {{ junkyard_temp_notice }} °C: a notice (priority 0). smartd
 #      alerts at {{ junkyard_temp_crit }} °C, but at the lower limit it only writes a log line.
+#   3. Borg: has each client's repo been written recently? A client whose
+#      timer stopped sends nothing, so only junkyard can notice.
 # Each problem alerts once, then again only after it has cleared. The
 # record is in /run, so a problem still there after a reboot alerts again.
 set -u
@@ -47,5 +49,20 @@ for dev in {{ junkyard_smart_data_drives | map(attribute='path') | join(' ') }};
         cleared "temp-$name"
     fi
 done
+
+# 3. Borg. Each commit to a Borg 1.x repo writes a new integrity.<n> file
+# next to its index. A repo not moved here yet doesn't exist: skipped.
+{% for h in junkyard_borg_users %}
+{% set hours = junkyard_borg_stale_hours_by_host[h] | default(junkyard_borg_stale_hours) | int %}
+repo=/{{ junkyard_pool }}/backups/{{ h }}/borg
+if [ -d "$repo" ]; then
+    if [ -z "$(find "$repo" -maxdepth 1 -name 'integrity.*' -mmin -{{ hours * 60 }} -print -quit)" ]; then
+        alert borg-{{ h }} 1 "junkyard: no Borg backup from {{ h }}" \
+            "Nothing written to {{ h }}'s repo for over {{ hours }} hours. Check borg-backup.timer and the journal (borg-backup) on {{ h }}."
+    else
+        cleared borg-{{ h }}
+    fi
+fi
+{% endfor %}
 
 exit 0

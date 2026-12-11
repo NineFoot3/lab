@@ -31,8 +31,10 @@ junkyard_data_luks:
 # The pool's datasets (docs/junkyard/design.md, "Datasets"; created in
 # runbook section 10). Each mounts at /junk/<name>. props: ZFS properties set on
 # that dataset only. owner/mode: its top folder. NFS squashes every write
-# to 1000:1000, so shared datasets belong to 1000; backups/<host> stays
-# root-only until Borg moves (its owner is decided then). snapshots: the
+# to 1000:1000, so shared datasets belong to 1000; backups/<host> belongs
+# to that host's Borg account (junkyard_borg_users), with a refquota so one
+# runaway host can't fill the pool (refquota: the live data only, so the
+# snapshots of what Borg has since pruned don't eat into it). snapshots: the
 # sanoid template (roles/junkyard_sanoid/defaults), or none. nfs: the hosts it's exported to, by
 # their name in private_ips (lab-private); none if left out.
 # Removing an entry here never destroys a dataset: that's by hand.
@@ -49,11 +51,26 @@ junkyard_datasets:
   - { name: syncthing, owner: 1000, mode: "0755", snapshots: standard, nfs: [nuc] }
   - { name: homeassistant, owner: 1000, mode: "0755", snapshots: backups, nfs: [ha] }
   - { name: backups, owner: 0, mode: "0755", snapshots: none }
-  - { name: backups/nuc, owner: 0, mode: "0700", snapshots: backups }
-  - { name: backups/pi4, owner: 0, mode: "0700", snapshots: backups }
-  - { name: backups/techtop, owner: 0, mode: "0700", snapshots: backups }
-  - { name: backups/deck, owner: 0, mode: "0700", snapshots: backups }
-  - { name: backups/desk, owner: 0, mode: "0700", snapshots: backups }
+  - { name: backups/nuc, props: { refquota: 50G }, owner: "{{ junkyard_borg_users.nuc }}", mode: "0700", snapshots: backups }
+  - { name: backups/pi4, props: { refquota: 25G }, owner: "{{ junkyard_borg_users.pi4 }}", mode: "0700", snapshots: backups }
+  - { name: backups/techtop, props: { refquota: 200G }, owner: "{{ junkyard_borg_users.techtop }}", mode: "0700", snapshots: backups }
+  - { name: backups/deck, props: { refquota: 150G }, owner: "{{ junkyard_borg_users.deck }}", mode: "0700", snapshots: backups }
+  - { name: backups/desk, props: { refquota: 500G }, owner: "{{ junkyard_borg_users.desk }}", mode: "0700", snapshots: backups }
+
+# Borg (runbook section 15): one account per client, borg-<host>, with this
+# fixed uid and gid. It owns /junk/backups/<host> and nothing else, and its
+# only key may run nothing but borg serve on /junk/backups/<host>/borg.
+# Fixed numbers, far below where RHEL hands out system ids (999 down), so
+# the datasets above can name them before the accounts exist.
+junkyard_borg_users:
+  nuc: 850
+  pi4: 851
+  techtop: 852
+  deck: 853
+  desk: 854
+# Each account's key, one root-owned file per account (borg-<host>):
+# made by junkyard_borg, filled by borg.yml (which reads this from here).
+junkyard_borg_keys_dir: /etc/ssh/lab-borg-keys
 
 # Every host that appears in some dataset's nfs: list.
 junkyard_nfs_clients: "{{ junkyard_datasets | selectattr('nfs', 'defined') | map(attribute='nfs') | flatten | unique | sort }}"

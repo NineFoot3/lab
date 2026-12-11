@@ -8,7 +8,6 @@
 # Goal: check the conditions, notify if they fail, then run the local script.
 set -euo pipefail
 
-NAS_BACKUP="/mnt/backups"
 HOSTNAME=$(hostname)
 HOME_ONLY={{ 1 if inventory_hostname in borg_home_only_hosts else 0 }}
 
@@ -22,10 +21,18 @@ if [ "$HOME_ONLY" = 1 ]; then
     fi
 fi
 
+{% if borg_on_junkyard %}
+# The repo is on junkyard, over SSH with this host's own key (runbook
+# section 15). The scripts read LAB_BORG_REPO; borg reads BORG_RSH.
+export LAB_BORG_REPO="{{ borg_junkyard_repo }}"
+export BORG_RSH="ssh -i {{ borg_ssh_key }} -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile={{ borg_known_hosts }} -o StrictHostKeyChecking=yes -o ConnectTimeout=30"
+{% else %}
+NAS_BACKUP="/mnt/backups"
 if ! mountpoint -q "$NAS_BACKUP"; then
     echo "ERROR: NAS not mounted (${NAS_BACKUP}) — {{ item.verb }} aborted" | systemd-cat -t {{ item.tag }} || true
     /usr/local/bin/pushover -a borg -p 1 -t "{{ item.title }} FAILED — ${HOSTNAME}" "NAS not mounted (${NAS_BACKUP}) — {{ item.verb }} aborted." || true
     exit 2
 fi
+{% endif %}
 
 exec bash /usr/local/lib/borg/{{ item.script }}

@@ -6,7 +6,8 @@
 # kmod watcher, failed units), authorized_keys, SSH hardening, /home and
 # /tmp mount options, the home LV size, the data drives in crypttab,
 # zfs-dracut (releases the pool at shutdown), the pool's datasets with their
-# SELinux label and folder owners, snapshots (sanoid), NFS exports, the scrub,
+# SELinux label and folder owners, the Borg target's accounts, snapshots
+# (sanoid), NFS exports, the scrub,
 # ZED and smartd alerts, the hourly health check, Cockpit,
 # node-exporter, firewalld.
 #
@@ -76,6 +77,7 @@
     - { role: junkyard_ssh, tags: [ssh] }            # authorized_keys, sshd (lockout checks)
     - { role: junkyard_storage, tags: [storage] }    # crypttab, zfs-dracut, initramfs, fstab, LVs
     - { role: junkyard_datasets, tags: [datasets] }  # pool properties, datasets, SELinux label
+    - { role: junkyard_borg, tags: [borg] }          # Borg target: accounts, sshd (keys: borg.yml)
     - { role: junkyard_sanoid, tags: [sanoid] }      # snapshots
     - { role: junkyard_nfs, tags: [nfs] }            # NFSv4 exports
     - { role: junkyard_monitoring, tags: [monitoring] }  # scrub, ZED, smartd, health check

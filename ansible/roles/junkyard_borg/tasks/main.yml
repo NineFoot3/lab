@@ -1,0 +1,70 @@
+---
+# junkyard as the Borg target (runbook section 15; design.md, "Borg").
+# Each client logs in as its own account, borg-<host>, which owns only
+# /junk/backups/<host> (the dataset, made with its owner and refquota by
+# junkyard_datasets). The client's key is written by borg.yml, which
+# makes it on the client; this role only makes the place it goes.
+
+- name: Borg (EPEL)
+  ansible.builtin.dnf:
+    name: borgbackup
+    state: present
+
+# Only for copying from landfill: the Borg repos (section 15) and the
+# data (section 16) come over a read-only CIFS mount made by hand.
+# Remove once landfill is empty.
+- name: CIFS client, for the copy from landfill
+  ansible.builtin.dnf:
+    name: cifs-utils
+    state: present
+
+- name: A group per Borg client
+  ansible.builtin.group:
+    name: "borg-{{ item.key }}"
+    gid: "{{ item.value }}"
+    system: true
+  loop: "{{ junkyard_borg_users | dict2items }}"
+  loop_control:
+    label: "borg-{{ item.key }}"
+
+# A shell is needed: sshd runs a key's forced command through it. The
+# account has no password, and its key may run only borg serve.
+- name: An account per Borg client
+  ansible.builtin.user:
+    name: "borg-{{ item.key }}"
+    uid: "{{ item.value }}"
+    group: "borg-{{ item.key }}"
+    system: true
+    home: "/{{ junkyard_pool }}/backups/{{ item.key }}"
+    create_home: false
+    shell: /bin/bash
+    comment: "Borg backups from {{ item.key }}"
+  loop: "{{ junkyard_borg_users | dict2items }}"
+  loop_control:
+    label: "borg-{{ item.key }}"
+
+# Root-owned, so an account can't change its own key, even from inside
+# its home. Each file is written by borg.yml.
+- name: Folder for the Borg clients' keys
+  ansible.builtin.file:
+    path: "{{ junkyard_borg_keys_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: sshd settings for the Borg accounts
+  ansible.builtin.template:
+    src: 10-lab-borg.conf.j2
+    dest: /etc/ssh/sshd_config.d/10-lab-borg.conf
+    owner: root
+    group: root
+    mode: "0600"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload sshd  # junkyard_ssh's handler (handlers are play-wide)
+
+# The drop-in alone passes -t; this checks the whole config with it.
+- name: sshd accepts the full config
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+  check_mode: false

@@ -14,13 +14,17 @@
 # Alert options: notify_fail or notify_warn
 set -u
 
-export BORG_RELOCATED_REPO_ACCESS_IS_OK=no
+# "no" stops borg after a repo moves. The one run after a move (junkyard
+# runbook section 15) sets LAB_BORG_RELOCATED_OK=yes by hand; borg then
+# remembers the new place.
+export BORG_RELOCATED_REPO_ACCESS_IS_OK="${LAB_BORG_RELOCATED_OK:-no}"
 export BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=no
 
 # =============================================================================
 # CONFIGURATION
 # =============================================================================
-REPO="/mnt/backups/borg"
+# Set by the wrapper for a repo on junkyard; otherwise landfill over CIFS.
+REPO="${LAB_BORG_REPO:-/mnt/backups/borg}"
 BORG_PASSPHRASE_FILE="/root/.borg-passphrase"
 
 # Archive name structure

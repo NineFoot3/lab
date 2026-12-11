@@ -34,11 +34,12 @@
       # =====================================================
 
       # Source: lab repo, ansible/roles/junkyard_ssh/tasks/main.yml (playbooks/junkyard.yml)
-      # Keys only, no root, only richard. No X11: headless.
+      # Keys only, no root, only richard and the Borg accounts (borg-<host>,
+      # 10-lab-borg.conf). No X11: headless.
       PasswordAuthentication no
       KbdInteractiveAuthentication no
       PermitRootLogin no
-      AllowUsers richard
+      AllowUsers richard borg-*
       X11Forwarding no
   notify: Reload sshd
 
