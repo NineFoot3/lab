@@ -51,6 +51,16 @@
   become: true
   # Every task here needs sudo (see drift.yml).
   tags: [needs_sudo]
+  # Facts are gathered by the pre_task below instead. The automatic
+  # gathering takes the play's tags, so a run with --tags <role> (or
+  # zfs_upgrade) would skip it and the backup-window gate would fail
+  # without ansible_facts.
+  gather_facts: false
+  pre_tasks:
+    - name: Gather facts
+      ansible.builtin.setup:
+      tags: [always]
+
   vars:
     # A fresh key-only login from desk. ControlPath=none so it can't reuse
     # Ansible's open (multiplexed) connection, which would prove nothing.

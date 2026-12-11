@@ -24,12 +24,12 @@ reboots.
 - 12, NFS exports: 2026-12-10 (12a was only checked on 12-09; the real
   run was 12-10, before section 13).
 - 13, NFS over TLS: 2026-12-10.
+- 14, scrub and alerts: 2026-12-10.
 
 **Next**
 
 - 11, snapshots (sanoid): done 2026-12-09 except 11d (due the evening of
   2026-12-10; 24 hourly snapshots only exist a full day after 11a).
-- 14, scrub and alerts: steps written, not run yet.
 
 Not written yet: each gets its steps when it's next.
 
@@ -1570,9 +1570,14 @@ The play refuses to run from 04:00 to 05:59.
    ```
    systemctl list-timers zfs-scrub-monthly@junk.timer junkyard-health.timer
    ```
-3. **junkyard:** smartd's test schedule. Expect both data drives with short
-   tests on Sundays at 02:00 and a long test on the 15th and the 16th, at
-   03:00, and the NVMe drive with none:
+3. **junkyard:** smartd's test schedule. It prints a long report: first how
+   it opened each drive (with model and serial), then the next tests, then
+   totals for the next 90 days. Expect, in the `Next scheduled self tests`
+   part, both data drives with a type `S` test on Sundays at 02:xx and a
+   type `L` test at 03:xx, port 5 on the 15th and port 6 on the 16th. The
+   minutes aren't 00: smartd checks every 30 minutes, and a test starts at
+   the first check inside its hour. In `Totals`, expect the NVMe drive with
+   0 of every type:
    ```
    sudo smartd -q showtests
    ```
