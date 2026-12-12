@@ -13,8 +13,8 @@
 #
 #   labup junkyard --check --diff
 #   labup junkyard
-# Lifting the kernel hold: only by following docs/junkyard/runbook.md
-# ("Lifting the kernel hold"). Its dnf preview is the dry run; --check can't
+# Lifting the kernel hold: only by following docs/junkyard/upkeep.md
+# (section 1, "Lifting the kernel hold"). Its dnf preview is the dry run; --check can't
 # be used with this tag (it skips the upgrade, so the new kernel isn't there):
 #   labup junkyard --tags zfs_upgrade
 # The play refuses to run from 04:00 to 05:59 (junkyard becomes the Borg target).
@@ -76,8 +76,8 @@
     - { role: junkyard_alerts, tags: [alerts] }      # dnf-automatic, alert units, kmod watcher
     - { role: junkyard_ssh, tags: [ssh] }            # authorized_keys, sshd (lockout checks)
     - { role: junkyard_storage, tags: [storage] }    # crypttab, zfs-dracut, initramfs, fstab, LVs
+    - { role: junkyard_borg, tags: [borg] }          # Borg accounts (before datasets: they own backups/<host>), sshd
     - { role: junkyard_datasets, tags: [datasets] }  # pool properties, datasets, SELinux label
-    - { role: junkyard_borg, tags: [borg] }          # Borg target: accounts, sshd (keys: borg.yml)
     - { role: junkyard_sanoid, tags: [sanoid] }      # snapshots
     - { role: junkyard_nfs, tags: [nfs] }            # NFSv4 exports
     - { role: junkyard_monitoring, tags: [monitoring] }  # scrub, ZED, smartd, health check

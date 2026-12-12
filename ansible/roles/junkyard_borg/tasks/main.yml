@@ -2,7 +2,7 @@
 # junkyard as the Borg target (runbook section 15; design.md, "Borg").
 # Each client logs in as its own account, borg-<host>, which owns only
 # /junk/backups/<host> (the dataset, made with its owner and refquota by
-# junkyard_datasets). The client's key is written by borg.yml, which
+# junkyard_datasets, which runs after this role so the owners exist). The client's key is written by borg.yml, which
 # makes it on the client; this role only makes the place it goes.
 
 - name: Borg (EPEL)
