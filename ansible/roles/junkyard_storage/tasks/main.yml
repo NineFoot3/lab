@@ -2,7 +2,7 @@
 # ---------- Storage ----------
 # The data drives open at boot (systemd-cryptsetup, from crypttab) before
 # the pool import: zfs-import-cache.service runs After=cryptsetup.target.
-# The keyfile is made by hand (runbook 8c) and never leaves junkyard;
+# The keyfile is made by hand (runbook 8.3) and never leaves junkyard;
 # the play only checks it's there and keeps it root-only.
 # No nofail: it would drop the ordering before cryptsetup.target, and the
 # import could race the unlock. A missing drive should cost the default
@@ -14,12 +14,12 @@
     path: "{{ junkyard_luks_keyfile }}"
   register: junkyard_keyfile
 
-- name: Refuse to continue without the keyfile (runbook 8c)
+- name: Refuse to continue without the keyfile (runbook 8.3)
   ansible.builtin.assert:
     that: junkyard_keyfile.stat.exists
     fail_msg: >-
       {{ junkyard_luks_keyfile }} is missing. On a reinstall, make a new
-      one and add it to each data drive with the passphrase (runbook 8c).
+      one and add it to each data drive with the passphrase (runbook 8.3).
     quiet: true
 
 - name: Keyfile folder and keyfile root-only
@@ -53,7 +53,7 @@
 # the hardware watchdog resets the box after 10 minutes. zfs-dracut adds
 # a hook to dracut's last step, after root is unmounted: zpool export -aF.
 # -F lets go of the drives without writing anything (no label change, no
-# cache file change), so the next boot imports as usual. Runbook 9c.
+# cache file change), so the next boot imports as usual. Runbook 9.3.
 #
 # The rest of zfs-dracut is for ZFS on root and does nothing here, except
 # the two import services it puts into the initramfs. The drives are

@@ -91,7 +91,7 @@
     nfs_tls_ca_ready: "{{ lookup('ansible.builtin.fileglob', nfs_tls_ca_dir ~ '/ca.crt') | length > 0 }}"
     nfs_tls_cert_days: 365
     nfs_tls_renew_days: 30
-    # Re-sign every certificate now (after replacing the CA: runbook U4).
+    # Re-sign every certificate now (after replacing the CA: junkyard upkeep.md, section 4).
     nfs_tls_force_renew: false
     # RHEL and Fedora: the cert_t folders, which tlshd's SELinux domain
     # (ktlshd_t) can read. Elsewhere tlshd isn't confined.

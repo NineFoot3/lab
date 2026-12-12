@@ -10,7 +10,7 @@ This page explains how, why **Secure Boot is off**, and what the setup does and 
 against.
 
 The config is in [`ansible/playbooks/nbde.yml`](../../ansible/playbooks/nbde.yml). The by-hand
-steps and tests are in the [runbook](runbook.md) (section 6; re-binding: U2),
+steps and tests are in the [runbook](runbook.md) (section 6; re-binding: [upkeep.md](upkeep.md), section 2),
 the technical decisions in [design.md](design.md).
 
 ## The short version
@@ -103,7 +103,7 @@ A few details that matter:
 | The whole box is stolen and booted elsewhere | unreachable | matches | Passphrase prompt. Without it, the data stays locked |
 | The boot disk alone is stolen, or copied | unreachable | different board | Nothing unlocks |
 | Someone has the disk **and** Tang's keys (say, from nuc's backups) | their copy | different board | Still nothing: the TPM share only exists in `junkyard`'s TPM |
-| A BIOS update, CMOS reset or TPM clear | answers | changed | Passphrase prompt. The data is fine; type the passphrase once, then re-seal the TPM share (runbook U2) |
+| A BIOS update, CMOS reset or TPM clear | answers | changed | Passphrase prompt. The data is fine; type the passphrase once, then re-seal the TPM share (upkeep.md, section 2) |
 | Someone turns Secure Boot on | answers | changed | Passphrase prompt (and ZFS wouldn't load anyway) |
 | `junkyard`'s IP changes | unreachable | matches | Passphrase prompt, until the static IP in `nbde.yml` is updated |
 | nuc is lost or rebuilt | gone | matches | Passphrase prompt, until Tang's keys are restored from backup onto the same address |

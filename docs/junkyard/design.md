@@ -20,7 +20,7 @@ BIOS version: 1.I0 (2026-07-28)
 
 More SATA later: an ASM1166 card (AHCI, in-kernel driver). **Not** an LSI
 9211-8i: RHEL dropped SAS2008 support. Which onboard ports to use, and why
-SATA8 goes last: runbook 7a step 1.
+SATA8 goes last: runbook 7.1 step 1.
 
 ## Boot disk
 
@@ -64,7 +64,7 @@ release's kernel ABI. The `zfs-kmod` repo URL (`epel/10/`) always serves the
 newest minor OpenZFS supports, and RHEL ships kernels for the newest RHEL
 minor. Between the two dates they don't match, and a kernel the kmod doesn't
 support boots without ZFS. So the kernel and every ZFS package are excluded in
-`dnf.conf` and only move together, on purpose, with the lift (runbook U1). Everything
+`dnf.conf` and only move together, on purpose, with the lift (upkeep.md, section 1). Everything
 else keeps updating normally (`sudo dnf update` is always safe).
 
 **The cost:** RHEL stops shipping kernels for the old minor when the new one
@@ -126,7 +126,7 @@ what it protects against: [encryption.md](encryption.md). The details:
     one advantage (raw encrypted sends offsite) isn't used, since Borg is the
     backup.
 - **Re-binding** after a BIOS update, a CMOS reset or a TPM clear (PCR 7
-  changes): runbook U2.
+  changes): upkeep.md, section 2.
 
 ### Boot time
 
@@ -311,7 +311,7 @@ on SMB, unchanged; clients mount both during the move, one folder at a time.
   - The options that were weighed: **NFS over TLS with client certificates** (`xprtsec=mtls`, RHEL 10's `tlshd`), where each host proves itself with a key; **Kerberos** (`sec=krb5p`), the classic answer, which needs a KDC; or 802.1X on the switch ports. HAOS can do none of these, so HA's export would stay as it is.
 - **NFS over TLS** (runbook section 13, `nfs-tls.yml`): every export but HA's has `xprtsec=mtls`. A client now needs a listed address **and** a certificate from the lab NFS CA, with its private key; junkyard proves itself to the clients the same way. The traffic is encrypted.
   - **How it works:** the client asks over port 2049 to switch to TLS. The kernel hands the connection to `tlshd` (ktls-utils) on each end, which does the handshake and checks the certificates against the CA, then gives the session keys back to the kernel, which encrypts from then on (kTLS).
-  - **One CA, one layer, NFS only:** "lab NFS CA" signs host certificates directly (`pathlen:0`: it can't make other CAs). A root-plus-intermediate chain is for keeping the root offline when you can't reach everything that trusts it. Here a leaked key is fixed by making a new CA and running the play once (runbook U4), so the extra layer buys nothing. Anything else that ever needs a CA gets its own, so a leak stays contained.
+  - **One CA, one layer, NFS only:** "lab NFS CA" signs host certificates directly (`pathlen:0`: it can't make other CAs). A root-plus-intermediate chain is for keeping the root offline when you can't reach everything that trusts it. Here a leaked key is fixed by making a new CA and running the play once (upkeep.md, section 4), so the extra layer buys nothing. Anything else that ever needs a CA gets its own, so a leak stays contained.
   - **The CA lives on desk only**, in `~/.local/share/lab-ca/nfs/` (key mode 0600, desk's LUKS disk, backed up by desk's Borg). It's used only when the play signs. Each host has the CA's certificate (public), which is all checking needs, so with desk off for days or weeks every host still reboots and mounts. Only renewals wait.
   - **Each host's key is made on the host** and never leaves it. The play takes a certificate request from the host, signs it on desk, and copies the certificate back.
   - **Lifetimes:** host certificates 1 year, renewed by the play once under 30 days are left; the CA 10 years. A weekly timer on each host alerts (Pushover) when its certificate has under 14 days (it means the host hasn't been deployed in its renewal window) or the CA under 180.

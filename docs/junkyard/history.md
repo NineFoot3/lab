@@ -49,7 +49,7 @@ link-up. Why: [design: Boot time](design.md#boot-time).
 ## 2026-12: Burn-in
 
 Both drives: SMART long test and a `badblocks` write + read pass, both clean.
-The second long test (runbook 7d) was skipped on purpose.
+The second long test (runbook 7.4) was skipped on purpose.
 
 ## 2026-12-08: Data drives on LUKS2
 

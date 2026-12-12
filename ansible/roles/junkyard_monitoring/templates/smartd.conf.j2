@@ -18,7 +18,7 @@
 #                     notice comes from junkyard-health); {{ junkyard_temp_crit }} alerts
 #   -m <nomailer> -M exec ...   no mail: run junkyard-smartd-notify
 {% if junkyard_smart_test | bool %}
-#   -M test           TEMPORARY (junkyard_smart_test=true, runbook 14c):
+#   -M test           TEMPORARY (junkyard_smart_test=true, runbook 14.3):
 #                     one test alert per drive when smartd starts
 {% endif %}
 {% for d in junkyard_smart_data_drives %}

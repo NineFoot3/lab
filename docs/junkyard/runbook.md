@@ -1,9 +1,9 @@
 # junkyard runbook
 
-Steps for building junkyard and keeping it running: what to type, and what to
-expect. Why things are the way they are: [design.md](design.md). What happened
-along the way: [history.md](history.md). Placeholders such as `<domain>`:
-[README.md](README.md).
+Steps for building junkyard: what to type, and what to expect. Keeping it
+running afterward: [upkeep.md](upkeep.md). Why things are the way they are:
+[design.md](design.md). What happened along the way: [history.md](history.md).
+Placeholders such as `<domain>`: [README.md](README.md).
 
 Every step names the machine first. Run them in order, one at a time.
 
@@ -16,14 +16,14 @@ reboots.
 **Done**
 
 - 1 to 5, the base system: 2026-12-01.
-- 6, network-bound unlock: 2026-12-02. Its Tang-down test (6c) hasn't been run.
-- 7, burn-in: 2026-12 (7d skipped: 7b and 7c were clean).
+- 6, network-bound unlock: 2026-12-02. Its Tang-down test (6.3) hasn't been run.
+- 7, burn-in: 2026-12 (7.4 skipped: 7.2 and 7.3 were clean).
 - 8, LUKS2 on the data drives: 2026-12-08.
 - 9, the pool: 2026-12-08.
 - 10, datasets: 2026-12-09.
-- 11, snapshots (sanoid): 2026-12-10 (11a to 11c on 12-09; 11d, the
+- 11, snapshots (sanoid): 2026-12-10 (11.1 to 11.3 on 12-09; 11.4, the
   day's 24 hourly snapshots, on 12-10).
-- 12, NFS exports: 2026-12-10 (12a was only checked on 12-09; the real
+- 12, NFS exports: 2026-12-10 (12.1 was only checked on 12-09; the real
   run was 12-10, before section 13).
 - 13, NFS over TLS: 2026-12-10.
 - 14, scrub and alerts: 2026-12-10.
@@ -39,7 +39,7 @@ Not written yet: each gets its steps when it's next.
 
 **Tests not run yet**
 
-- 6c, Tang down at boot.
+- 6.3, Tang down at boot.
 - kdump with the encrypted root. No steps yet: crash it on purpose
   (`echo c > /proc/sysrq-trigger`), then check a dump lands in `/var/crash`
   and the box reboots by itself.
@@ -49,7 +49,7 @@ Not written yet: each gets its steps when it's next.
 - **A rebuild stops at section 4.** The play refuses to run without the
   data-drive keyfile, which only exists after section 8. Not solved yet. On a
   rebuild where the data drives survive, the keyfile is gone with the old boot
-  disk: open the drives with their passphrase and make a new one (8c), before
+  disk: open the drives with their passphrase and make a new one (8.3), before
   the play.
 - No steps yet for adding a mirror pair or replacing a failed drive.
 
@@ -61,8 +61,6 @@ Not written yet: each gets its steps when it's next.
   Clevis's request reaches nuc at all.
 
 ## Contents
-
-Part 1, build:
 
 1. [BIOS settings](#1-bios-settings)
 2. [RHEL install](#2-rhel-install)
@@ -81,16 +79,9 @@ Part 1, build:
 15. [Borg target](#15-borg-target)
 16. [Moving data from landfill](#16-moving-data-from-landfill) (not written)
 
-Part 2, upkeep:
-
-- [U1. Lifting the kernel hold](#u1-lifting-the-kernel-hold)
-- [U2. Re-binding Clevis](#u2-re-binding-clevis)
-- [U3. Trouble](#u3-trouble)
-- [U4. Replacing the NFS CA](#u4-replacing-the-nfs-ca)
+Keeping it running (upgrades, re-binding, trouble, the NFS CA): [upkeep.md](upkeep.md).
 
 ---
-
-# Part 1: Build
 
 ## 1. BIOS settings
 
@@ -132,7 +123,7 @@ Installer choices, in the order the installer shows them:
 11. **Manual Partitioning:** with `/home` still selected, click **Modify...** under Volume Group. **Don't skip this:** until it's done, the Volume Group dropdown shows only about 4 MiB free. Check: name `rhel_junkyard`, **Encrypt** checked, LUKS version `luks2`. Set **Size policy** to **As large as possible** (otherwise the VG shrinks to fit the LVs and the free space is left outside LVM). Click **Save**. The dropdown now shows `rhel_junkyard (338.75 GiB free)`.
 12. **Manual Partitioning:** check the list: `/boot/efi` about 600 MiB, `/boot` 2 GiB, `/` 70 GiB, `swap` about 15.6 GiB, `/home` 50 GiB, all XFS except efi and swap. Click **Done**.
 13. **Disk Encryption Passphrase:** enter the LUKS passphrase. Use a long generated one, saved in Vaultwarden **and** on paper before you continue (nuc runs Vaultwarden, and nuc is also the Tang server). Click **Save Passphrase**, then **Accept Changes**.
-14. **Root Account:** leave root **disabled**. Emergency mode still works through the GRUB step in U3 ("Boot stops in emergency mode").
+14. **Root Account:** leave root **disabled**. Emergency mode still works through the GRUB step in [upkeep 3.2](upkeep.md#32-boot-stops-in-emergency-mode).
 15. **User Creation:** `richard`, **Make this user administrator** checked, a password (console, Cockpit and `sudo`; SSH is key-only after the play).
 16. **KDUMP:** it shows "Kdump may require extra setup for encrypted devices" and blocks the install until opened. Open it, leave kdump **enabled**, click **Done**. (Whether a crash dump works with the encrypted root is untested: see Status.)
 17. Click **Begin Installation**.
@@ -140,7 +131,7 @@ Installer choices, in the order the installer shows them:
 19. **junkyard:** When the screen goes black, pull the USB stick. (If the installer's boot menu comes up anyway, pull the stick and press Ctrl-Alt-Del.)
 20. **junkyard (console):** At boot, type the LUKS passphrase.
 
-### 2a. After the first boot
+### 2.1 After the first boot
 
 The UDM DHCP reservation and both DNS records (`junkyard`, `junkyard-pit`)
 stay the same across reinstalls: same MAC, same IP. The SSH host key changes
@@ -187,7 +178,7 @@ on every reinstall.
 
 **Done when (desk):** `ssh junkyard true` works without asking for a password.
 
-### 2b. Check the disk layout
+### 2.2 Check the disk layout
 
 The layout and why: [design: Boot disk](design.md#boot-disk).
 
@@ -417,7 +408,7 @@ check fails, the play stops.
     ssh junkyard
     ```
 
-**Done when:** every step matches. If SSH or the boot goes wrong: U3.
+**Done when:** every step matches. If SSH or the boot goes wrong: [upkeep 3](upkeep.md#3-trouble).
 
 ## 6. Network-bound unlock (Tang + Clevis)
 
@@ -434,7 +425,7 @@ except the tests and the re-bind.
 | Fallback | The LUKS passphrase (keyslot 0): Vaultwarden, paper, `vault_junkyard_luks_passphrase` |
 | Switch port | USW-16-PoE port 16, Port Mode **Edge** (set by hand in UniFi; STP stays on). Why: [design: Boot time](design.md#boot-time) |
 
-### 6a. Deploy
+### 6.1 Deploy
 
 1. **junkyard:** Note the boot time now, to compare after (the line starting `Startup finished`):
    ```
@@ -465,7 +456,7 @@ except the tests and the re-bind.
 
 **Done when:** step 5 shows no changes and step 6 gets no answer.
 
-### 6b. Test: normal reboot
+### 6.2 Test: normal reboot
 
 1. **junkyard:** Reboot:
    ```
@@ -476,14 +467,14 @@ except the tests and the re-bind.
    ```
    ssh junkyard true
    ```
-4. **junkyard:** Compare the boot time with 6a step 1:
+4. **junkyard:** Compare the boot time with 6.1 step 1:
    ```
    systemd-analyze
    ```
 
 **Done when:** step 2 needed no typing.
 
-### 6c. Test: Tang down
+### 6.3 Test: Tang down
 
 **Not run yet.**
 
@@ -524,9 +515,9 @@ about 1 day, `badblocks` about 2 days (one write pass, one read pass, about
 22 h each on 16 TB), SMART long test about 1 day. Both drives run at once.
 
 Below, `<A>` and `<B>` are the two drives' full `/dev/disk/by-id/` paths from
-7a step 12, and `<a>` and `<b>` their serial numbers.
+7.1 step 12, and `<a>` and `<b>` their serial numbers.
 
-### 7a. Install
+### 7.1 Install
 
 1. **junkyard (hardware):** Use **SATA5 and SATA6**, the right-hand pair (SATA8 top left, SATA7 bottom left, SATA6 top right, SATA5 bottom right). All four come from the B760 chipset. SATA8 stops working if an M.2 **SATA** SSD goes in M2_2 (an NVMe drive there doesn't disable it), so SATA8 is used last. M2_1 (the boot drive) is wired to the CPU and shares nothing.
 2. **junkyard:** Shut down:
@@ -563,7 +554,7 @@ Below, `<A>` and `<B>` are the two drives' full `/dev/disk/by-id/` paths from
 
 **Done when:** both drives are listed with the serials printed on their labels.
 
-### 7b. SMART baseline and first long test
+### 7.2 SMART baseline and first long test
 
 1. **junkyard:** Save drive A's full SMART report:
    ```
@@ -600,7 +591,7 @@ Below, `<A>` and `<B>` are the two drives' full `/dev/disk/by-id/` paths from
 
 **Done when:** both long tests read `Completed without error`. Anything else: stop and contact the seller.
 
-### 7c. badblocks (write + read pass)
+### 7.3 badblocks (write + read pass)
 
 tmux keeps the runs going if SSH drops. Reattach with `tmux attach -t burnin`.
 
@@ -634,9 +625,9 @@ tmux keeps the runs going if SSH drops. Reattach with `tmux attach -t burnin`.
 
 **Done when:** both passes report 0 bad blocks and 0 errors.
 
-### 7d. Second long test and comparison
+### 7.4 Second long test and comparison
 
-Skipped for `junk-a` and `junk-b`: 7b and 7c were clean.
+Skipped for `junk-a` and `junk-b`: 7.2 and 7.3 were clean.
 
 1. **junkyard:** Start drive A's second long test:
    ```
@@ -685,7 +676,7 @@ the drives are ready for LUKS2 (section 8).
 
 Why and how it fits together: [encryption.md](encryption.md) and
 [design: Encryption](design.md#encryption). **Destructive** for anything on
-the two data drives. Use the `<A>` and `<B>` paths from 7a step 12, never
+the two data drives. Use the `<A>` and `<B>` paths from 7.1 step 12, never
 `/dev/sdX`, never the NVMe.
 
 What it makes, per drive:
@@ -702,16 +693,16 @@ Drive names follow [design: Drive names](design.md#drive-names): arrival
 order, never reused, on the tray, and recorded in lab-private
 `docs/junkyard-drives.md`.
 
-Until 8f, a reboot leaves both drives locked. That's harmless: open them
-again with 8d.
+Until 8.6, a reboot leaves both drives locked. That's harmless: open them
+again with 8.4.
 
-### 8a. Passphrase
+### 8.1 Passphrase
 
 1. **Vaultwarden:** Generate a passphrase (6 words or more) and save it as a
    new item, "junkyard data disks (LUKS)".
 2. **Paper:** Write it down, kept with the boot disk's.
 
-### 8b. Partition and format
+### 8.2 Partition and format
 
 `<A>` and `<B>` are **full paths**, not serials:
 `/dev/disk/by-id/ata-TOSHIBA_MG08ACA16TE_<serial>`. Steps 3 to 5 find them.
@@ -782,7 +773,7 @@ whatever order it finds the drives.
 
 **Done when:** both partitions are LUKS2 and the passphrase opens both.
 
-### 8c. Keyfile
+### 8.3 Keyfile
 
 1. **junkyard:** Make the folder, root-only:
    ```
@@ -815,7 +806,7 @@ whatever order it finds the drives.
 
 **Done when:** both drives show keyslots 0 and 1.
 
-### 8d. Open with the keyfile
+### 8.4 Open with the keyfile
 
 1. **junkyard:** Open A with the keyfile (no prompt):
    ```
@@ -833,7 +824,7 @@ whatever order it finds the drives.
 **Done when:** `/dev/mapper/junk-a` and `/dev/mapper/junk-b` exist, opened
 with the keyfile.
 
-### 8e. Label and record
+### 8.5 Label and record
 
 1. **junkyard:** Show each drive's name next to its serial:
    ```
@@ -845,7 +836,7 @@ with the keyfile.
 **Done when:** both trays carry their names and the record is committed in
 lab-private.
 
-### 8f. crypttab and a reboot test
+### 8.6 crypttab and a reboot test
 
 The play writes one `crypttab` line per drive (`junkyard_data_luks` in
 `host_vars/junkyard.yml`; role `junkyard_storage`) and checks the keyfile is there and root-only. It never
@@ -888,7 +879,7 @@ they're still empty.
    ```
    sudo systemctl reboot
    ```
-10. **junkyard (console):** Watch, don't type. The boot disk unlocks by itself as usual (6b), and nothing asks for the data drives.
+10. **junkyard (console):** Watch, don't type. The boot disk unlocks by itself as usual (6.2), and nothing asks for the data drives.
 11. **desk:** Log in:
     ```
     ssh junkyard
@@ -912,9 +903,9 @@ drives: ZFS must only ever see `/dev/mapper/junk-a` and `/dev/mapper/junk-b`.
 The options and why: [design: Pool](design.md#pool).
 
 The pool records the hostid (`junkyard_hostid` in the play): a different one
-on import means `zpool import -f`. 9a step 2 checks it.
+on import means `zpool import -f`. 9.1 step 2 checks it.
 
-### 9a. Create
+### 9.1 Create
 
 1. **desk:** Log in:
    ```
@@ -943,7 +934,7 @@ on import means `zpool import -f`. 9a step 2 checks it.
 
 **Done when:** step 6 printed nothing (no output means it worked).
 
-### 9b. Check
+### 9.2 Check
 
 1. **junkyard:** Pool health: `state: ONLINE`, and `junk`, `mirror-0`, `junk-a`, `junk-b` all `ONLINE` with `0 0 0` errors:
    ```
@@ -968,7 +959,7 @@ on import means `zpool import -f`. 9a step 2 checks it.
 
 **Done when:** all of the above match.
 
-### 9c. Release at shutdown, and a reboot test
+### 9.3 Release at shutdown, and a reboot test
 
 ZFS has to let go of the drives before LUKS can close them at shutdown, or
 the shutdown hangs until the watchdog resets the box. The play installs
@@ -1030,7 +1021,7 @@ Made by the play (role `junkyard_datasets`) from the list in
 on each. `junk/tdarr` isn't in it yet. This only makes empty datasets: no
 data moves and nothing is exported.
 
-### 10a. Create
+### 10.1 Create
 
 The play refuses to run from 04:00 to 05:59.
 
@@ -1048,7 +1039,7 @@ The play refuses to run from 04:00 to 05:59.
    labup junkyard
    ```
 
-### 10b. Check
+### 10.2 Check
 
 1. **junkyard:** Every dataset. Expect `junk` with `MOUNTED no` (the pool
    root, `canmount=off`) and 13 datasets with `yes`; `RECSIZE 1M` on
@@ -1081,7 +1072,7 @@ The play refuses to run from 04:00 to 05:59.
    rm /junk/games/write-test
    ```
 
-### 10c. Reboot test
+### 10.3 Reboot test
 
 The datasets mount at boot from `zfs-mount.service`, after the import.
 
@@ -1103,7 +1094,7 @@ The datasets mount at boot from `zfs-mount.service`, after the import.
    ```
 
 **Done when:** all 13 datasets are mounted after a reboot, with the label and
-owners from 10b.
+owners from 10.2.
 
 ## 11. Snapshots
 
@@ -1114,7 +1105,7 @@ and why: [design: Snapshots](design.md#snapshots). In short: `standard`
 (7 daily, 4 weekly) on homeassistant and the five under `backups/`; none on
 the rest.
 
-### 11a. Deploy
+### 11.1 Deploy
 
 The play refuses to run from 04:00 to 05:59.
 
@@ -1134,7 +1125,7 @@ The play refuses to run from 04:00 to 05:59.
    labup junkyard
    ```
 
-### 11b. First snapshots
+### 11.2 First snapshots
 
 1. **junkyard:** The timer is scheduled. Expect a `NEXT` time within 15
    minutes:
@@ -1163,7 +1154,7 @@ The play refuses to run from 04:00 to 05:59.
    zfs list -H -t snapshot -o name -r junk | wc -l
    ```
 
-### 11c. Practice a restore
+### 11.3 Practice a restore
 
 A file comes back by copying it out of the dataset's hidden, read-only
 `.zfs/snapshot/` folder. This uses a snapshot made by hand, which sanoid
@@ -1202,7 +1193,7 @@ never prunes.
    rm /junk/storage/restore-test
    ```
 
-### 11d. A day later: pruning
+### 11.4 A day later: pruning
 
 1. **junkyard:** Count the hourly snapshots on one dataset. Expect `24`:
    sanoid took a 25th and deleted the oldest:
@@ -1236,7 +1227,7 @@ built this way, and what it does and doesn't protect against:
 | `junk/syncthing` | nuc |
 | `junk/homeassistant` | HA |
 
-### 12a. Deploy
+### 12.1 Deploy
 
 The play refuses to run from 04:00 to 05:59.
 
@@ -1257,7 +1248,7 @@ The play refuses to run from 04:00 to 05:59.
    labup junkyard
    ```
 
-### 12b. Check on junkyard
+### 12.2 Check on junkyard
 
 1. **junkyard:** The exports. Expect six lines, one per dataset in the
    table, each with its hosts' addresses and `all_squash`:
@@ -1283,7 +1274,7 @@ The play refuses to run from 04:00 to 05:59.
    sudo firewall-cmd --list-rich-rules
    ```
 
-### 12c. Test from desk
+### 12.3 Test from desk
 
 desk is on `junk/games`'s list and not on `junk/media`'s. desk already has
 `nfs-utils` (the client tools).
@@ -1332,7 +1323,7 @@ desk is on `junk/games`'s list and not on `junk/media`'s. desk already has
     sudo rmdir /mnt/junk-test
     ```
 
-**Done when:** 12b matches, desk could write to `junk/games` with every file
+**Done when:** 12.2 matches, desk could write to `junk/games` with every file
 landing as 1000, and `junk/media` refused desk.
 
 ## 13. NFS over TLS
@@ -1350,7 +1341,7 @@ Why it's built this way: [design: File sharing](design.md#file-sharing).
 Clients mount junkyard by name (`junkyard.<domain>`), not by address: that
 name is what each client checks junkyard's certificate against.
 
-### 13a. Before the play
+### 13.1 Before the play
 
 1. **deck:** `tlshd` from the AUR. When paru shows the PKGBUILD, check its
    source is `github.com/oracle/ktls-utils`:
@@ -1363,7 +1354,7 @@ name is what each client checks junkyard's certificate against.
    cd ~/git/lab/ansible && ansible-galaxy collection install -r requirements.yml
    ```
 
-### 13b. Deploy
+### 13.2 Deploy
 
 The plays refuse to run from 04:00 to 05:59.
 
@@ -1378,7 +1369,7 @@ The plays refuse to run from 04:00 to 05:59.
    started` (an ignored error where it isn't installed yet), and the expiry
    tasks. Signing and copying certificates are skipped in this first dry
    run. If it stops at `Refuse to continue without tlshd on deck`, go back
-   to 13a step 1.
+   to 13.1 step 1.
 2. **desk:** The real run:
    ```
    labup nfs-tls
@@ -1398,7 +1389,7 @@ The plays refuse to run from 04:00 to 05:59.
    labup junkyard
    ```
 
-### 13c. Check
+### 13.3 Check
 
 1. **desk:** The CA. Expect `subject=CN=lab NFS CA` and an end date about
    ten years out:
@@ -1432,7 +1423,7 @@ The plays refuse to run from 04:00 to 05:59.
    systemctl list-timers nfs-tls-expiry.timer
    ```
 
-### 13d. Test from desk
+### 13.4 Test from desk
 
 1. **desk:** Make a temporary mount point:
    ```
@@ -1464,7 +1455,7 @@ The plays refuse to run from 04:00 to 05:59.
    ```
 8. **desk:** Mount without TLS, as a machine with only desk's address would.
    Expect it to **fail** with `mount.nfs4: Operation not permitted`. If it
-   mounts, **stop**, unmount, and check 13c step 5:
+   mounts, **stop**, unmount, and check 13.3 step 5:
    ```
    sudo mount -t nfs4 junkyard.<domain>:/junk/games /mnt/junk-test
    ```
@@ -1534,7 +1525,7 @@ Self-tests: short every Sunday at 02:00; long (about a day each on 16 TB)
 on the 15th for the drive on port 5 and the 16th for port 6, at 03:00. Why
 all of it: [design: Alerts and checks](design.md#alerts-and-checks).
 
-### 14a. Deploy
+### 14.1 Deploy
 
 The play refuses to run from 04:00 to 05:59.
 
@@ -1559,7 +1550,7 @@ The play refuses to run from 04:00 to 05:59.
    labup junkyard
    ```
 
-### 14b. Check
+### 14.2 Check
 
 1. **junkyard:** The watchers run. Expect `active` three times:
    ```
@@ -1587,7 +1578,7 @@ The play refuses to run from 04:00 to 05:59.
    sudo ls -Zd /var/lib/smartmontools/alerts
    ```
 
-### 14c. Test every alert path
+### 14.3 Test every alert path
 
 Each step should end with a Pushover from Junkyard Dawg. A quiet one
 (priority -1) makes no sound: look in the app.
@@ -1699,14 +1690,14 @@ the hosts back up to junkyard over SSH instead of to landfill over CIFS.
 - The backup scripts, schedule, prune rules and alerts don't change. Only
   where the repo is.
 
-pi4 goes first, alone (15c). The other four follow once pi4's nightly
-backup has worked (15d). Each host's copy and switch happen in one sitting:
+pi4 goes first, alone (15.3). The other four follow once pi4's nightly
+backup has worked (15.4). Each host's copy and switch happen in one sitting:
 a backup to landfill between the copy and the switch would leave two
 different repos with the same ID. landfill's copies stay as they are, as
 the fallback, until landfill is emptied (section 16). Why all of it:
 [design: Borg](design.md#borg).
 
-### 15a. Deploy junkyard's side
+### 15.1 Deploy junkyard's side
 
 The play refuses to run from 04:00 to 05:59.
 
@@ -1731,7 +1722,7 @@ The play refuses to run from 04:00 to 05:59.
    labup junkyard
    ```
 
-### 15b. Check
+### 15.2 Check
 
 1. **junkyard:** pi4's account. Expect uid and gid 851, home
    `/junk/backups/pi4`, shell `/bin/bash`:
@@ -1758,9 +1749,9 @@ The play refuses to run from 04:00 to 05:59.
    sudo sshd -T -C user=richard,host=x,addr=192.0.2.1 | grep -iE '^(authorizedkeysfile|permittty|disableforwarding)'
    ```
 
-### 15c. Move pi4
+### 15.3 Move pi4
 
-Do all of 15c in one sitting, outside 04:00 to 05:59, and not Thursday
+Do all of 15.3 in one sitting, outside 04:00 to 05:59, and not Thursday
 07:00 to 09:30 (the weekly checks). `<NAS account>` is the Synology account
 the hosts mount the shares with; `<landfill IP>` and `<junkyard IP>` are in
 lab-private (`private_ips`).
@@ -1874,29 +1865,29 @@ problems, and junkyard's health check only on a repo left unwritten for 36
 hours. On the next Thursday, `journalctl -t borg-check --since today` on
 pi4 should end in `borg check completed successfully`.
 
-### 15d. Move the rest
+### 15.4 Move the rest
 
-After 15c's next-morning steps. techtop, nuc, deck and desk move together, in
+After 15.3's next-morning steps. techtop, nuc, deck and desk move together, in
 one sitting (copying all four is about 80 GB, a few minutes). deck must be
 docked, as always for Borg.
 
 1. **desk:** In `ansible/playbooks/borg.yml`, set
    `borg_junkyard_hosts: [pi4, techtop, nuc, deck, desk]` (nvim), and
    commit it.
-2. For each of techtop, nuc, deck and desk: 15c steps 1 to 8, with the
+2. For each of techtop, nuc, deck and desk: 15.3 steps 1 to 8, with the
    host's name in place of `pi4`.
-3. **desk:** Dry run, then the real run, then `changed=0`, as in 15c steps 9
+3. **desk:** Dry run, then the real run, then `changed=0`, as in 15.3 steps 9
    to 11:
    ```
    labup borg --limit techtop,nuc,deck,desk --check --diff
    ```
-4. For each host: 15c steps 12 to 15 (deck's key file is
+4. For each host: 15.3 steps 12 to 15 (deck's key file is
    `deck-borg.key`, and so on).
 5. **junkyard:** Unmount landfill:
    ```
    sudo umount /mnt
    ```
-6. The next morning: 15c steps 19 and 20 for each host.
+6. The next morning: 15.3 steps 19 and 20 for each host.
 
 **Done when:** every host's nightly backup and Thursday check run against
 junkyard without an alert, and each `backups/<host>` has its daily
@@ -1907,243 +1898,3 @@ removed with the rest of landfill (section 16).
 
 Not written yet. Plan: [design: Moving data from landfill](design.md#moving-data-from-landfill).
 
----
-
-# Part 2: Upkeep
-
-## U1. Lifting the kernel hold
-
-Why the hold exists, and what it costs: [design: ZFS on RHEL](design.md#zfs-on-rhel).
-
-**When:** OpenZFS publishes kmods for a newer RHEL minor, or a newer ZFS
-version for the current one. `zfs-kmod-watch.timer` checks every Monday and
-sends a "ZFS hold can be lifted" Pushover, every week until it's done. Steps 1
-and 2 below are the same check by hand.
-
-**Never** run `zpool upgrade` right after a lift. New feature flags stop the
-older module from importing the pool, which rules out rolling back. Wait a few
-weeks.
-
-1. **junkyard:** Show which kernel the repo's newest kmod is built for (read-only):
-   ```
-   dnf -q --disableexcludes=main repoquery --repo zfs-kmod -l --latest-limit 1 kmod-zfs | grep -o '/lib/modules/[^/]*' | sort -u
-   ```
-2. **junkyard:** Show which kernel the installed kmod is built for:
-   ```
-   rpm -ql kmod-zfs | grep -o '/lib/modules/[^/]*' | sort -u
-   ```
-   If steps 1 and 2 match, and `dnf -q --disableexcludes=main check-update kmod-zfs` lists nothing, there's nothing to lift. Stop here.
-3. **junkyard:** Preview the upgrade (`--assumeno` changes nothing):
-   ```
-   sudo dnf --disableexcludes=main --setopt=strict=False --assumeno upgrade 'kernel*' 'kmod-zfs*' zfs 'zfs-*' 'libzfs*' 'libzpool*' 'libnvpair*' 'libuutil*' python3-pyzfs
-   ```
-4. **junkyard:** Check the preview. The new `kernel-core` must be from the **same** minor as step 1 (both `el10_N`). If RHEL is already a minor further, **stop**: the newest kernel would have no ZFS module. That case needs a specific older kernel and isn't covered here.
-5. **junkyard:** Note the new `kernel-core` version from the preview, plus `.x86_64` (for example `6.12.0-264.20.1.el10_3.x86_64`).
-6. **desk:** Make a branch:
-   ```
-   cd ~/git/lab && git switch main && git pull && git switch -c zfs-lift-<minor>
-   ```
-7. **desk:** Set `junkyard_boot_kernel` in `ansible/host_vars/junkyard.yml` to the version from step 5:
-   ```
-   nvim ansible/host_vars/junkyard.yml
-   ```
-8. **desk:** Go to the Ansible directory:
-   ```
-   cd ~/git/lab/ansible
-   ```
-9. **desk:** Lift. It refuses if a pool is unhealthy, scrubbing or resilvering. It upgrades the held packages, checks the new kernel has a zfs module matching zfs userland, and sets it as the default:
-   ```
-   labup junkyard --tags zfs_upgrade
-   ```
-10. **junkyard:** Reboot:
-    ```
-    sudo systemctl reboot
-    ```
-11. **junkyard:** Check the kernel is the new one:
-    ```
-    uname -r
-    ```
-12. **junkyard:** Check the module and userland match:
-    ```
-    zfs version
-    ```
-13. **junkyard:** Check the pool imported and is healthy:
-    ```
-    zpool status
-    ```
-14. **desk:** Check the whole play is clean. Expect no changes:
-    ```
-    labup junkyard --check --diff
-    ```
-15. **desk:** Commit, push, open the PR, merge.
-
-**If ZFS doesn't load after the reboot:** the boot disk is XFS, so the box
-still boots and SSH works; only the pool isn't imported. The data is safe.
-Roll back. The order matters: dnf won't remove the kernel that's running,
-and the play refuses to pin a kernel without a zfs module, so the old kernel
-is booted first by hand (step 1 is an exception to "no hand changes"; step 7
-confirms the repo and the host agree again).
-
-1. **junkyard:** Make the old kernel (the previous `junkyard_boot_kernel`) the default:
-   ```
-   sudo grubby --set-default /boot/vmlinuz-<old version>
-   ```
-2. **junkyard:** Reboot into it (no ZFS yet, that's expected):
-   ```
-   sudo systemctl reboot
-   ```
-3. **junkyard:** Find the lift's transaction ID:
-   ```
-   sudo dnf history list
-   ```
-4. **junkyard:** Undo it. The old kmod comes from OpenZFS's per-minor directory (replace `10.N` with the old minor, for example `10.2`):
-   ```
-   sudo dnf --disableexcludes=main --repofrompath=zfs-kmod-old,http://download.zfsonlinux.org/epel/10.N/kmod/x86_64/ --setopt=zfs-kmod-old.gpgcheck=1 --setopt=zfs-kmod-old.gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-openzfs-el-10 history undo <ID>
-   ```
-5. **junkyard:** Load the module and import the pool:
-   ```
-   sudo modprobe zfs && sudo zpool import -a
-   ```
-6. **desk:** Delete the lift branch without merging, then switch back to `main`:
-   ```
-   cd ~/git/lab && git switch main && git branch -D zfs-lift-<minor>
-   ```
-7. **desk:** Check the play agrees. Expect no changes:
-   ```
-   cd ~/git/lab/ansible && labup junkyard --check --diff
-   ```
-
-**Done when (junkyard):** `zfs version` shows matching versions and `zpool status` shows the pool ONLINE.
-
-## U2. Re-binding Clevis
-
-A BIOS update or a TPM clear changes what the TPM measures (PCR 7), so the
-TPM half of the binding stops working: the passphrase prompt stays up even
-though Tang is fine. The data is safe; the passphrase still works.
-
-1. **junkyard (console):** Type the LUKS passphrase.
-2. **desk:** Log in:
-   ```
-   ssh junkyard
-   ```
-3. **junkyard:** Find the binding's slot (the number before `: sss`):
-   ```
-   sudo clevis luks list -d /dev/nvme0n1p3
-   ```
-4. **junkyard:** Re-seal it to the current PCR 7 (replace `1` with step 3's slot). If it can't unlock the old binding, it asks for the LUKS passphrase:
-   ```
-   sudo clevis luks regen -d /dev/nvme0n1p3 -s 1
-   ```
-5. **desk:** Run the play. It changes nothing, and its unlock test proves the new binding works:
-   ```
-   labup nbde
-   ```
-6. **junkyard:** Reboot and watch the console, as in 6b.
-
-**Done when:** a reboot needs no typing again.
-
-Other cases:
-
-- **Tang moved (new host, IP or port):** the play refuses to bind over an
-  sss binding that names a different URL. Remove the old one with
-  `sudo clevis luks unbind -d /dev/nvme0n1p3 -s <slot>` (asks to confirm;
-  the passphrase slot stays), then `labup nbde`.
-- **nuc lost:** restore `/srv/tang` from nuc's Borg onto the new Tang host,
-  on the same IP and port, then `labup nbde`. Until then, type the passphrase.
-- **Rotating Tang's keys:** not planned. It means `tangd-rotate-keys` on nuc,
-  `clevis luks regen` on junkyard, then deleting the old (hidden) keys.
-
-## U3. Trouble
-
-### Locked out of SSH
-
-The play checks login three times and stops before the next risky step, so
-this should not happen. If it does:
-
-1. **junkyard (console: monitor + keyboard):** Log in as `richard` with the password. Console login doesn't use sshd. Without a monitor: Cockpit (`https://junkyard-pit.<domain>`, password login, **Terminal** page) works too, as long as Cockpit's own firewall rule and nuc's Caddy are fine. Cockpit needs `/home` mounted (without it, it gives a 500 error); use the console then.
-2. **junkyard (console):** Open SSH in the firewall until the next reload (runtime only; the saved config is unchanged):
-   ```
-   sudo firewall-cmd --add-service=ssh
-   ```
-3. **junkyard (console):** Move the hardening drop-in aside:
-   ```
-   sudo mv /etc/ssh/sshd_config.d/00-lab-hardening.conf /root/
-   ```
-4. **junkyard (console):** Reload sshd:
-   ```
-   sudo systemctl reload sshd
-   ```
-5. **desk:** Fix the cause in the repo (usually `private_ssh_authorized_keys` in lab-private, or `junkyard_fw_rich_rules`).
-6. **desk:** Run `labup junkyard --check --diff`, then `labup junkyard`. That puts the drop-in back the managed way.
-7. **junkyard (console):** Drop the runtime firewall opening:
-   ```
-   sudo firewall-cmd --reload
-   ```
-
-Steps 2 to 4 are an emergency exception to "no hand edits". Steps 6 and 7 undo them.
-
-**Done when (desk):** `ssh junkyard true` works, and `labup junkyard --check` shows no changes.
-
-### Boot stops in emergency mode
-
-Usually a mount from fstab failed. The root account is disabled, which
-blocks the normal emergency login, so the GRUB step below allows it.
-
-1. **junkyard (console):** At the GRUB menu, select the default entry and press `e`.
-2. **junkyard (console):** At the end of the line starting with `linux`, add a space and then:
-   ```
-   systemd.setenv=SYSTEMD_SULOGIN_FORCE=1
-   ```
-3. **junkyard (console):** Boot with Ctrl-x. Type the LUKS passphrase if asked. At the emergency prompt, press Enter for a root shell.
-4. **junkyard (console):** List what failed:
-   ```
-   systemctl --failed
-   ```
-5. **junkyard (console):** Check fstab. Expect `0 parse errors, 0 errors`; anything else names the bad line:
-   ```
-   findmnt --verify
-   ```
-6. **junkyard (console):** Read the log of the failed unit from step 4 (replace the name):
-   ```
-   journalctl -b -u home.mount --no-pager | tail -20
-   ```
-
-The fix depends on what step 4 to 6 show. A wrong fstab line comes from the
-play: fix it in the repo. To boot meanwhile, put `#` in front of the bad line
-(`nano /etc/fstab`) and reboot (`systemctl reboot`); the next `labup junkyard`
-puts the line back. That's an emergency exception to "no hand edits".
-
-The GRUB change in step 2 lasts for one boot only.
-
-**Done when (desk):** `ssh junkyard` works, and `labup junkyard --check`
-shows no changes.
-
-## U4. Replacing the NFS CA
-
-When the weekly alert says the CA has under 180 days left, or if its key
-(`~/.local/share/lab-ca/nfs/ca.key` on desk) may have leaked. The play
-notices certificates signed by another CA and re-signs them all; mounts
-already open keep their connection, new ones use the new certificates.
-
-1. **desk:** Move the old CA aside:
-   ```
-   mv ~/.local/share/lab-ca/nfs ~/.local/share/lab-ca/nfs.old-$(date +%F)
-   ```
-2. **desk:** Dry run. Expect the CA play to make a new key, and every host's
-   `CA certificate on the host` and `Host certificate` to change:
-   ```
-   labup nfs-tls --check --diff
-   ```
-3. **desk:** The real run:
-   ```
-   labup nfs-tls
-   ```
-4. **desk:** Test a mount as in 13d steps 1 to 7.
-5. **desk:** If the old key may have leaked, delete it now; otherwise once
-   the new CA has worked for a while:
-   ```
-   rm -r ~/.local/share/lab-ca/nfs.old-*
-   ```
-
-If a certificate doesn't change in step 2, force every host to re-sign:
-`labup nfs-tls -e nfs_tls_force_renew=true`.

@@ -15,7 +15,7 @@ junkyard_temp_crit: 50
 junkyard_smart_short: S/../../7/02
 junkyard_smart_long_hour: "03"
 
-# true for one run only (runbook 14c): smartd sends one test alert per drive
+# true for one run only (runbook 14.3): smartd sends one test alert per drive
 # when it starts. Never left on.
 junkyard_smart_test: false
 

@@ -13,7 +13,8 @@ Boot disk's unlock: `nbde.yml`
 
 | File | For |
 |---|---|
-| [runbook.md](runbook.md) | Building junkyard and upkeep. Starts with what's done and what's next |
+| [runbook.md](runbook.md) | Building junkyard, section by section. Starts with what's done and what's next |
+| [upkeep.md](upkeep.md) | Keeping it running: lifting the kernel hold, re-binding Clevis, trouble, replacing the NFS CA |
 | [design.md](design.md) | What was decided and why |
 | [encryption.md](encryption.md) | How the disk encryption works, for a reader |
 | [history.md](history.md) | What happened along the way: problems, measurements, lessons |

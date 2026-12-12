@@ -7,7 +7,7 @@
 # Weekly: alert when this host's NFS TLS certificate has under 14 days left
 # (labup nfs-tls renews at 30, so it means this host hasn't been deployed
 # since), or the lab NFS CA has under 180 days (time to replace it: junkyard
-# runbook U4). Set by the unit: APP (Pushover app), CERT and CA (paths).
+# upkeep.md, section 4). Set by the unit: APP (Pushover app), CERT and CA (paths).
 set -u
 
 problems=""
@@ -31,4 +31,4 @@ check "$CA" 180 "The lab NFS CA"
 [ -z "$problems" ] && exit 0
 
 /usr/local/bin/pushover -a "$APP" -t "$(hostname -s): NFS TLS certificate" \
-    "${problems}Host certificate: labup nfs-tls. CA: junkyard runbook U4."
+    "${problems}Host certificate: labup nfs-tls. CA: junkyard upkeep.md, section 4."
