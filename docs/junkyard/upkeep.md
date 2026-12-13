@@ -6,6 +6,11 @@ The build itself: [runbook.md](runbook.md). Why things are the way they are:
 
 Every step names the machine first. Run them in order, one at a time.
 
+Ansible commands run on desk from the lab repo's `ansible/` folder
+(`cd ~/git/lab/ansible`): `ansible.cfg` there uses relative paths. It also
+asks for the sudo password on every run (`become_ask_pass`), so `-K` isn't
+needed.
+
 ## Contents
 
 1. [Lifting the kernel hold](#1-lifting-the-kernel-hold)
@@ -45,41 +50,37 @@ weeks.
 5. **junkyard:** Note the new `kernel-core` version from the preview, plus `.x86_64` (for example `6.12.0-264.20.1.el10_3.x86_64`).
 6. **desk:** Make a branch:
    ```
-   cd ~/git/lab && git switch main && git pull && git switch -c zfs-lift-<minor>
+   git switch main && git pull && git switch -c zfs-lift-<minor>
    ```
 7. **desk:** Set `junkyard_boot_kernel` in `ansible/host_vars/junkyard.yml` to the version from step 5:
    ```
    nvim ansible/host_vars/junkyard.yml
    ```
-8. **desk:** Go to the Ansible directory:
+8. **desk:** Lift. It refuses if a pool is unhealthy, scrubbing or resilvering. It upgrades the held packages, checks the new kernel has a zfs module matching zfs userland, and sets it as the default:
    ```
-   cd ~/git/lab/ansible
+   ansible-playbook playbooks/junkyard.yml --tags zfs_upgrade
    ```
-9. **desk:** Lift. It refuses if a pool is unhealthy, scrubbing or resilvering. It upgrades the held packages, checks the new kernel has a zfs module matching zfs userland, and sets it as the default:
-   ```
-   labup junkyard --tags zfs_upgrade
-   ```
-10. **junkyard:** Reboot:
+9. **junkyard:** Reboot:
     ```
     sudo systemctl reboot
     ```
-11. **junkyard:** Check the kernel is the new one:
+10. **junkyard:** Check the kernel is the new one:
     ```
     uname -r
     ```
-12. **junkyard:** Check the module and userland match:
+11. **junkyard:** Check the module and userland match:
     ```
     zfs version
     ```
-13. **junkyard:** Check the pool imported and is healthy:
+12. **junkyard:** Check the pool imported and is healthy:
     ```
     zpool status
     ```
-14. **desk:** Check the whole play is clean. Expect no changes:
+13. **desk:** Check the whole play is clean. Expect no changes:
     ```
-    labup junkyard --check --diff
+    ansible-playbook playbooks/junkyard.yml --check --diff
     ```
-15. **desk:** Commit, push, open the PR, merge.
+14. **desk:** Commit, push, open the PR, merge.
 
 **If ZFS doesn't load after the reboot:** the boot disk is XFS, so the box
 still boots and SSH works; only the pool isn't imported. The data is safe.
@@ -110,11 +111,11 @@ confirms the repo and the host agree again).
    ```
 6. **desk:** Delete the lift branch without merging, then switch back to `main`:
    ```
-   cd ~/git/lab && git switch main && git branch -D zfs-lift-<minor>
+   git switch main && git branch -D zfs-lift-<minor>
    ```
 7. **desk:** Check the play agrees. Expect no changes:
    ```
-   cd ~/git/lab/ansible && labup junkyard --check --diff
+   ansible-playbook playbooks/junkyard.yml --check --diff
    ```
 
 **Done when (junkyard):** `zfs version` shows matching versions and `zpool status` shows the pool ONLINE.
@@ -140,7 +141,7 @@ though Tang is fine. The data is safe; the passphrase still works.
    ```
 5. **desk:** Run the play. It changes nothing, and its unlock test proves the new binding works:
    ```
-   labup nbde
+   ansible-playbook playbooks/nbde.yml
    ```
 6. **junkyard:** Reboot and watch the console, as in [runbook 6.2](runbook.md#6-network-bound-unlock-tang--clevis).
 
@@ -151,9 +152,9 @@ Other cases:
 - **Tang moved (new host, IP or port):** the play refuses to bind over an
   sss binding that names a different URL. Remove the old one with
   `sudo clevis luks unbind -d /dev/nvme0n1p3 -s <slot>` (asks to confirm;
-  the passphrase slot stays), then `labup nbde`.
+  the passphrase slot stays), then `ansible-playbook playbooks/nbde.yml`.
 - **nuc lost:** restore `/srv/tang` from nuc's Borg onto the new Tang host,
-  on the same IP and port, then `labup nbde`. Until then, type the passphrase.
+  on the same IP and port, then `ansible-playbook playbooks/nbde.yml`. Until then, type the passphrase.
 - **Rotating Tang's keys:** not planned. It means `tangd-rotate-keys` on nuc,
   `clevis luks regen` on junkyard, then deleting the old (hidden) keys.
 
@@ -178,7 +179,7 @@ this should not happen. If it does:
    sudo systemctl reload sshd
    ```
 5. **desk:** Fix the cause in the repo (usually `private_ssh_authorized_keys` in lab-private, or `junkyard_fw_rich_rules`).
-6. **desk:** Run `labup junkyard --check --diff`, then `labup junkyard`. That puts the drop-in back the managed way.
+6. **desk:** Run `ansible-playbook playbooks/junkyard.yml --check --diff`, then `ansible-playbook playbooks/junkyard.yml`. That puts the drop-in back the managed way.
 7. **junkyard (console):** Drop the runtime firewall opening:
    ```
    sudo firewall-cmd --reload
@@ -186,7 +187,7 @@ this should not happen. If it does:
 
 Steps 2 to 4 are an emergency exception to "no hand edits". Steps 6 and 7 undo them.
 
-**Done when (desk):** `ssh junkyard true` works, and `labup junkyard --check` shows no changes.
+**Done when (desk):** `ssh junkyard true` works, and `ansible-playbook playbooks/junkyard.yml --check` shows no changes.
 
 ### 3.2 Boot stops in emergency mode
 
@@ -214,12 +215,12 @@ blocks the normal emergency login, so the GRUB step below allows it.
 
 The fix depends on what step 4 to 6 show. A wrong fstab line comes from the
 play: fix it in the repo. To boot meanwhile, put `#` in front of the bad line
-(`nano /etc/fstab`) and reboot (`systemctl reboot`); the next `labup junkyard`
+(`nano /etc/fstab`) and reboot (`systemctl reboot`); the next `ansible-playbook playbooks/junkyard.yml`
 puts the line back. That's an emergency exception to "no hand edits".
 
 The GRUB change in step 2 lasts for one boot only.
 
-**Done when (desk):** `ssh junkyard` works, and `labup junkyard --check`
+**Done when (desk):** `ssh junkyard` works, and `ansible-playbook playbooks/junkyard.yml --check`
 shows no changes.
 
 ## 4. Replacing the NFS CA
@@ -236,11 +237,11 @@ already open keep their connection, new ones use the new certificates.
 2. **desk:** Dry run. Expect the CA play to make a new key, and every host's
    `CA certificate on the host` and `Host certificate` to change:
    ```
-   labup nfs-tls --check --diff
+   ansible-playbook playbooks/nfs-tls.yml --check --diff
    ```
 3. **desk:** The real run:
    ```
-   labup nfs-tls
+   ansible-playbook playbooks/nfs-tls.yml
    ```
 4. **desk:** Test a mount as in [runbook 13.4](runbook.md#13-nfs-over-tls), steps 1 to 7.
 5. **desk:** If the old key may have leaked, delete it now; otherwise once
@@ -250,4 +251,4 @@ already open keep their connection, new ones use the new certificates.
    ```
 
 If a certificate doesn't change in step 2, force every host to re-sign:
-`labup nfs-tls -e nfs_tls_force_renew=true`.
+`ansible-playbook playbooks/nfs-tls.yml -e nfs_tls_force_renew=true`.

@@ -7,6 +7,11 @@ Placeholders such as `<domain>`: [README.md](README.md).
 
 Every step names the machine first. Run them in order, one at a time.
 
+Ansible commands run on desk from the lab repo's `ansible/` folder
+(`cd ~/git/lab/ansible`): `ansible.cfg` there uses relative paths. It also
+asks for the sudo password on every run (`become_ask_pass`), so `-K` isn't
+needed.
+
 **If Tang (nuc) or the TPM can't answer, the boot waits for the LUKS
 passphrase at junkyard's console** (monitor + keyboard). dnf-automatic never
 reboots.
@@ -266,48 +271,44 @@ check fails, the play stops.
    ```
    ssh junkyard
    ```
-2. **desk (new terminal):** Go to the repo:
+2. **desk (new terminal):** Pushover dry run. Expect `/usr/local/bin/pushover` and `/etc/pushover.conf` (contents hidden by `no_log`):
    ```
-   cd ~/git/lab/ansible
+   ansible-playbook playbooks/pushover.yml --limit junkyard --check --diff
    ```
-3. **desk:** Pushover dry run. Expect `/usr/local/bin/pushover` and `/etc/pushover.conf` (contents hidden by `no_log`):
+3. **desk:** Apply it:
    ```
-   labup pushover --limit junkyard --check --diff
+   ansible-playbook playbooks/pushover.yml --limit junkyard
    ```
-4. **desk:** Apply it:
+4. **desk:** junkyard dry run. On the first run, the EPEL and COPR package tasks fail in check mode (the repos aren't there yet); those failures are ignored. Read the authorized_keys diff: only the three keys, with comments `desk`, `macbook` and `phone`:
    ```
-   labup pushover --limit junkyard
+   ansible-playbook playbooks/junkyard.yml --check --diff
    ```
-5. **desk:** junkyard dry run. On the first run, the EPEL and COPR package tasks fail in check mode (the repos aren't there yet); those failures are ignored. Read the authorized_keys diff: only the three keys, with comments `desk`, `macbook` and `phone`:
+5. **desk:** Apply:
    ```
-   labup junkyard --check --diff
+   ansible-playbook playbooks/junkyard.yml
    ```
-6. **desk:** Apply:
-   ```
-   labup junkyard
-   ```
-7. **macbook:** Check that a new SSH login still works:
+6. **macbook:** Check that a new SSH login still works:
    ```
    ssh junkyard true
    ```
-8. **phone:** Open a new SSH login to junkyard in the SSH app.
-9. **desk:** etckeeper dry run (EPEL has it now):
+7. **phone:** Open a new SSH login to junkyard in the SSH app.
+8. **desk:** etckeeper dry run (EPEL has it now):
    ```
-   labup etckeeper --limit junkyard --check --diff
+   ansible-playbook playbooks/etckeeper.yml --limit junkyard --check --diff
    ```
-10. **desk:** Apply etckeeper:
+9. **desk:** Apply etckeeper:
     ```
-    labup etckeeper --limit junkyard
+    ansible-playbook playbooks/etckeeper.yml --limit junkyard
     ```
-11. **desk:** motd dry run:
+10. **desk:** motd dry run:
     ```
-    labup motd --limit junkyard --check --diff
+    ansible-playbook playbooks/motd.yml --limit junkyard --check --diff
     ```
-12. **desk:** Apply the motd:
+11. **desk:** Apply the motd:
     ```
-    labup motd --limit junkyard
+    ansible-playbook playbooks/motd.yml --limit junkyard
     ```
-13. **desk:** Close the SSH session from step 1.
+12. **desk:** Close the SSH session from step 1.
 
 **Done when:** the play finishes with no failures. Then section 5.
 
@@ -431,30 +432,26 @@ except the tests and the re-bind.
    ```
    systemd-analyze
    ```
-2. **desk:** Go to the repo:
+2. **desk:** Dry run. On the first run, expect `changed` for the two drop-ins, `tang` and the ufw rule on nuc, and for the Clevis packages and `lab-clevis.conf` on junkyard. A few tasks fail and are shown as `ignored` (the package or Tang isn't there yet in a dry run): that's expected. Anything `failed` that isn't ignored is not:
    ```
-   cd ~/git/lab/ansible
+   ansible-playbook playbooks/nbde.yml --check --diff
    ```
-3. **desk:** Dry run. On the first run, expect `changed` for the two drop-ins, `tang` and the ufw rule on nuc, and for the Clevis packages and `lab-clevis.conf` on junkyard. A few tasks fail and are shown as `ignored` (the package or Tang isn't there yet in a dry run): that's expected. Anything `failed` that isn't ignored is not:
+3. **desk:** Apply it:
    ```
-   labup nbde --check --diff
-   ```
-4. **desk:** Apply it:
-   ```
-   labup nbde
+   ansible-playbook playbooks/nbde.yml
    ```
    Expect `Generate the Tang keys` changed, `Bind the boot disk` changed, and `Show the binding` printing one line like `1: sss '{"t":2,"pins":{"tang":[{"url":"http://<nuc-ip>:7500"}],"tpm2":{...,"pcr_ids":"7"}}}'`. Then `The binding unlocks with Tang + TPM` and `The initramfs has Clevis and the network line` pass, and the recap shows `failed=0`.
-5. **desk:** Run it again. Expect `changed=0` on both hosts:
+4. **desk:** Run it again. Expect `changed=0` on both hosts:
    ```
-   labup nbde
+   ansible-playbook playbooks/nbde.yml
    ```
 
-6. **desk:** Check that other hosts can't reach Tang. Expect a timeout or `Connection refused`, not JSON (only junkyard and localhost are allowed):
+5. **desk:** Check that other hosts can't reach Tang. Expect a timeout or `Connection refused`, not JSON (only junkyard and localhost are allowed):
    ```
    curl -sS -m 5 http://<nuc-ip>:7500/adv
    ```
 
-**Done when:** step 5 shows no changes and step 6 gets no answer.
+**Done when:** step 4 shows no changes and step 5 gets no answer.
 
 ### 6.2 Test: normal reboot
 
@@ -843,52 +840,48 @@ The play writes one `crypttab` line per drive (`junkyard_data_luks` in
 creates the keyfile. The reboot proves the drives open by themselves, while
 they're still empty.
 
-1. **desk:** Go to the repo:
+1. **desk:** Dry run. Expect `changed` only for `Data drives in crypttab` (`junk-a` and `junk-b`):
    ```
-   cd ~/git/lab/ansible
+   ansible-playbook playbooks/junkyard.yml --check --diff
    ```
-2. **desk:** Dry run. Expect `changed` only for `Data drives in crypttab` (`junk-a` and `junk-b`):
+2. **desk:** Apply it:
    ```
-   labup junkyard --check --diff
+   ansible-playbook playbooks/junkyard.yml
    ```
-3. **desk:** Apply it:
-   ```
-   labup junkyard
-   ```
-4. **junkyard:** Check the file: the boot disk's line (`luks-...`) unchanged, plus `junk-a` and `junk-b`, each with `UUID=...`, `/etc/luks-keys/junk.key` and `luks`:
+3. **junkyard:** Check the file: the boot disk's line (`luks-...`) unchanged, plus `junk-a` and `junk-b`, each with `UUID=...`, `/etc/luks-keys/junk.key` and `luks`:
    ```
    sudo cat /etc/crypttab
    ```
-5. **junkyard:** Build a test initramfs to the side. It doesn't touch `/boot`; it shows what the next real one will contain:
+4. **junkyard:** Build a test initramfs to the side. It doesn't touch `/boot`; it shows what the next real one will contain:
    ```
    sudo dracut /var/tmp/initramfs-test.img
    ```
-6. **junkyard:** Check the keyfile isn't in it (the initramfs is unencrypted). No output expected:
+5. **junkyard:** Check the keyfile isn't in it (the initramfs is unencrypted). No output expected:
    ```
    sudo lsinitrd /var/tmp/initramfs-test.img | grep luks-keys
    ```
-7. **junkyard:** Check its `crypttab` has only the boot disk's line, no `junk-a` or `junk-b`:
+6. **junkyard:** Check its `crypttab` has only the boot disk's line, no `junk-a` or `junk-b`:
    ```
    sudo lsinitrd -f etc/crypttab /var/tmp/initramfs-test.img
    ```
-8. **junkyard:** Delete the test image:
+7. **junkyard:** Delete the test image:
    ```
    sudo rm /var/tmp/initramfs-test.img
    ```
-9. **junkyard:** Reboot:
+8. **junkyard:** Reboot:
    ```
    sudo systemctl reboot
    ```
-10. **junkyard (console):** Watch, don't type. The boot disk unlocks by itself as usual (6.2), and nothing asks for the data drives.
-11. **desk:** Log in:
+9. **junkyard (console):** Watch, don't type. The boot disk unlocks by itself as usual (6.2), and nothing asks for the data drives.
+10. **desk:** Log in:
     ```
     ssh junkyard
     ```
-12. **junkyard:** Check both drives opened: a `crypt` device `junk-a` and `junk-b`, one under each partition:
+11. **junkyard:** Check both drives opened: a `crypt` device `junk-a` and `junk-b`, one under each partition:
     ```
     lsblk -o NAME,TYPE,PARTLABEL /dev/disk/by-partlabel/junk-a /dev/disk/by-partlabel/junk-b
     ```
-13. **junkyard:** Check nothing failed. Expect `0 loaded units listed`:
+12. **junkyard:** Check nothing failed. Expect `0 loaded units listed`:
     ```
     systemctl --failed
     ```
@@ -969,44 +962,40 @@ the shutdown hangs until the watchdog resets the box. The play installs
    ```
    systemd-analyze
    ```
-2. **desk:** Go to the repo:
+2. **desk:** Dry run. If this part isn't in place yet, expect `changed` for `zfs-dracut, the same version as zfs`, `Drop-in folders for the import services` and `Skip the pool import inside the initramfs` (two each) and `Reload systemd after the drop-ins`, and nothing else:
    ```
-   cd ~/git/lab/ansible
+   ansible-playbook playbooks/junkyard.yml --check --diff
    ```
-3. **desk:** Dry run. If this part isn't in place yet, expect `changed` for `zfs-dracut, the same version as zfs`, `Drop-in folders for the import services` and `Skip the pool import inside the initramfs` (two each) and `Reload systemd after the drop-ins`, and nothing else:
+3. **desk:** Apply it. Expect `Rebuild every initramfs` changed (if step 2 showed changes), then `The initramfs releases the pool, has Clevis, and no keyfile` ok:
    ```
-   labup junkyard --check --diff
+   ansible-playbook playbooks/junkyard.yml
    ```
-4. **desk:** Apply it. Expect `Rebuild every initramfs` changed (if step 3 showed changes), then `The initramfs releases the pool, has Clevis, and no keyfile` ok:
+4. **desk:** Run it again. Expect `changed=0`:
    ```
-   labup junkyard
+   ansible-playbook playbooks/junkyard.yml
    ```
-5. **desk:** Run it again. Expect `changed=0`:
-   ```
-   labup junkyard
-   ```
-6. **junkyard:** Reboot:
+5. **junkyard:** Reboot:
    ```
    sudo systemctl reboot
    ```
-7. **junkyard (console):** Watch the shutdown. It should finish within seconds, with no repeating `Disassembling device-mapper devices` lines. Then the boot disk unlocks by itself as usual. If the lines repeat again, let the watchdog reset it, and don't reboot again until it's looked at.
-8. **desk:** Log in:
+6. **junkyard (console):** Watch the shutdown. It should finish within seconds, with no repeating `Disassembling device-mapper devices` lines. Then the boot disk unlocks by itself as usual. If the lines repeat again, let the watchdog reset it, and don't reboot again until it's looked at.
+7. **desk:** Log in:
    ```
    ssh junkyard
    ```
-9. **junkyard:** Check the pool came back, `ONLINE` with both drives:
+8. **junkyard:** Check the pool came back, `ONLINE` with both drives:
    ```
    zpool status junk
    ```
-10. **junkyard:** Check the order: the two `junk-a` and `junk-b` unlock lines (`systemd-cryptsetup`), then the import. Inside the initramfs the import shows as skipped (`ConditionPathExists=!/etc/initrd-release`), if it shows there at all:
+9. **junkyard:** Check the order: the two `junk-a` and `junk-b` unlock lines (`systemd-cryptsetup`), then the import. Inside the initramfs the import shows as skipped (`ConditionPathExists=!/etc/initrd-release`), if it shows there at all:
     ```
     journalctl -b -o short-monotonic -u 'systemd-cryptsetup@junk*' -u zfs-import-cache.service
     ```
-11. **junkyard:** Compare the boot time with step 1. The `initrd` figure should be about the same:
+10. **junkyard:** Compare the boot time with step 1. The `initrd` figure should be about the same:
     ```
     systemd-analyze
     ```
-12. **junkyard:** Check nothing failed. Expect `0 loaded units listed`:
+11. **junkyard:** Check nothing failed. Expect `0 loaded units listed`:
     ```
     systemctl --failed
     ```
@@ -1027,7 +1016,7 @@ The play refuses to run from 04:00 to 05:59.
 
 1. **desk:** Dry run:
    ```
-   labup junkyard --check --diff
+   ansible-playbook playbooks/junkyard.yml --check --diff
    ```
    On the first run, expect changes only in the dataset tasks: `Pool root
    properties`, `Datasets` (13 entries), `SELinux label for the pool's
@@ -1036,7 +1025,7 @@ The play refuses to run from 04:00 to 05:59.
    are skipped in a dry run. If anything else shows a change, **stop**.
 2. **desk:** The real run:
    ```
-   labup junkyard
+   ansible-playbook playbooks/junkyard.yml
    ```
 
 ### 10.2 Check
@@ -1111,7 +1100,7 @@ The play refuses to run from 04:00 to 05:59.
 
 1. **desk:** Dry run:
    ```
-   labup junkyard --check --diff
+   ansible-playbook playbooks/junkyard.yml --check --diff
    ```
    Expect changes only in the sanoid tasks: `sanoid's Perl modules` (two
    packages), `sanoid source, pinned to one commit`, `sanoid config folder`,
@@ -1122,7 +1111,7 @@ The play refuses to run from 04:00 to 05:59.
    **stop**.
 2. **desk:** The real run:
    ```
-   labup junkyard
+   ansible-playbook playbooks/junkyard.yml
    ```
 
 ### 11.2 First snapshots
@@ -1233,7 +1222,7 @@ The play refuses to run from 04:00 to 05:59.
 
 1. **desk:** Dry run:
    ```
-   labup junkyard --check --diff
+   ansible-playbook playbooks/junkyard.yml --check --diff
    ```
    Expect changes only in the NFS tasks: `NFS server package`, `nfs.conf
    drop-in folder`, `NFS server settings (v4 only)`, `rpcbind and statd
@@ -1245,7 +1234,7 @@ The play refuses to run from 04:00 to 05:59.
    anything else shows a change, **stop**.
 2. **desk:** The real run:
    ```
-   labup junkyard
+   ansible-playbook playbooks/junkyard.yml
    ```
 
 ### 12.2 Check on junkyard
@@ -1351,7 +1340,7 @@ name is what each client checks junkyard's certificate against.
 2. **desk:** The Ansible collection that makes and signs certificates
    (`community.crypto`, pinned in `requirements.yml`):
    ```
-   cd ~/git/lab/ansible && ansible-galaxy collection install -r requirements.yml
+   ansible-galaxy collection install -r requirements.yml
    ```
 
 ### 13.2 Deploy
@@ -1360,7 +1349,7 @@ The plays refuse to run from 04:00 to 05:59.
 
 1. **desk:** Dry run:
    ```
-   labup nfs-tls --check --diff
+   ansible-playbook playbooks/nfs-tls.yml --check --diff
    ```
    Expect, in the CA play: `CA folder` and `CA private key` changed, the
    request and certificate skipped (no key yet in a dry run). On each of the
@@ -1372,21 +1361,21 @@ The plays refuse to run from 04:00 to 05:59.
    to 13.1 step 1.
 2. **desk:** The real run:
    ```
-   labup nfs-tls
+   ansible-playbook playbooks/nfs-tls.yml
    ```
 3. **desk:** Run it again. Expect no changes (`changed=0` for every host):
    ```
-   labup nfs-tls
+   ansible-playbook playbooks/nfs-tls.yml
    ```
 4. **desk:** Dry run of junkyard's exports. Expect a change only in
    `Exports`, adding `,xprtsec=mtls` to every client except HA's address,
    plus the `Re-export` handler:
    ```
-   labup junkyard --check --diff
+   ansible-playbook playbooks/junkyard.yml --check --diff
    ```
 5. **desk:** The real run:
    ```
-   labup junkyard
+   ansible-playbook playbooks/junkyard.yml
    ```
 
 ### 13.3 Check
@@ -1475,7 +1464,7 @@ The plays refuse to run from 04:00 to 05:59.
     logged at all, and step 8's plain mount never reaches `tlshd` (nfsd
     refuses it first). To watch handshakes while debugging, set `loglevel`
     higher in `/etc/tlshd.conf` by hand and restart `tlshd`; the next
-    `labup nfs-tls` puts it back.
+    `ansible-playbook playbooks/nfs-tls.yml` puts it back.
     ```
     journalctl -u tlshd -b --no-pager
     ```
@@ -1531,7 +1520,7 @@ The play refuses to run from 04:00 to 05:59.
 
 1. **desk:** Dry run:
    ```
-   labup junkyard --check --diff
+   ansible-playbook playbooks/junkyard.yml --check --diff
    ```
    Expect changes in `junkyard_monitoring` (the scrub timer, the scripts,
    the drop-ins, `zed.rc`, the spool folders, `smartd` options and
@@ -1543,11 +1532,11 @@ The play refuses to run from 04:00 to 05:59.
    `junkyard_smart_data_drives` in `host_vars/junkyard.yml`.
 2. **desk:** The real run:
    ```
-   labup junkyard
+   ansible-playbook playbooks/junkyard.yml
    ```
 3. **desk:** Run it again. Expect `changed=0`:
    ```
-   labup junkyard
+   ansible-playbook playbooks/junkyard.yml
    ```
 
 ### 14.2 Check
@@ -1618,7 +1607,7 @@ Each step should end with a Pushover from Junkyard Dawg. A quiet one
    notice limit drops to 25 °C. Expect `smartd.conf` and the health script
    changed, then `Restart smartd`:
    ```
-   labup junkyard --tags monitoring -e junkyard_smart_test=true -e junkyard_temp_notice=25
+   ansible-playbook playbooks/junkyard.yml --tags monitoring -e junkyard_smart_test=true -e junkyard_temp_notice=25
    ```
    Expect three priority 0 Pushovers, `SMART EmailTest on` `junk-a`,
    `junk-b` and `the boot SSD`. They prove the whole chain: smartd, its
@@ -1636,7 +1625,7 @@ Each step should end with a Pushover from Junkyard Dawg. A quiet one
 10. **desk:** Back to the real settings. Expect `smartd.conf` and the health
     script changed again, `Restart smartd`, and no test alerts:
     ```
-    labup junkyard --tags monitoring
+    ansible-playbook playbooks/junkyard.yml --tags monitoring
     ```
 11. **junkyard:** The boot check, run by hand (it also runs at every boot).
     Expect `status=0/SUCCESS` and no Pushover:
@@ -1703,7 +1692,7 @@ The play refuses to run from 04:00 to 05:59.
 
 1. **desk:** Dry run:
    ```
-   labup junkyard --check --diff
+   ansible-playbook playbooks/junkyard.yml --check --diff
    ```
    Expect changes:
    - `sshd hardening drop-in` (`AllowUsers richard borg-*`);
@@ -1715,11 +1704,11 @@ The play refuses to run from 04:00 to 05:59.
    - the `Reload sshd` handler.
 2. **desk:** The real run:
    ```
-   labup junkyard
+   ansible-playbook playbooks/junkyard.yml
    ```
 3. **desk:** Run it again. Expect `changed=0`:
    ```
-   labup junkyard
+   ansible-playbook playbooks/junkyard.yml
    ```
 
 ### 15.2 Check
@@ -1795,7 +1784,7 @@ lab-private (`private_ips`).
    ```
 9. **desk:** Dry run of the switch:
    ```
-   labup borg --limit pi4 --check --diff
+   ansible-playbook playbooks/borg.yml --limit pi4 --check --diff
    ```
    Expect changes: root's `.ssh` folder (if new), `SSH key for junkyard`,
    `Trust junkyard's host key`, both scripts (`LAB_BORG_REPO`,
@@ -1804,11 +1793,11 @@ lab-private (`private_ips`).
    run the key doesn't exist yet.
 10. **desk:** The real run:
     ```
-    labup borg --limit pi4
+    ansible-playbook playbooks/borg.yml --limit pi4
     ```
 11. **desk:** Run it again. Expect `changed=0`:
     ```
-    labup borg --limit pi4
+    ansible-playbook playbooks/borg.yml --limit pi4
     ```
 12. **pi4:** The first backup to junkyard, by hand. `LAB_BORG_RELOCATED_OK=yes`
     lets Borg accept the repo's new place once, and remember it. It stops
@@ -1879,7 +1868,7 @@ docked, as always for Borg.
 3. **desk:** Dry run, then the real run, then `changed=0`, as in 15.3 steps 9
    to 11:
    ```
-   labup borg --limit techtop,nuc,deck,desk --check --diff
+   ansible-playbook playbooks/borg.yml --limit techtop,nuc,deck,desk --check --diff
    ```
 4. For each host: 15.3 steps 12 to 15 (deck's key file is
    `deck-borg.key`, and so on).

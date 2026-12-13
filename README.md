@@ -19,7 +19,7 @@ I work on this repo with `Claude Opus` assisting me.
 
 ## Deploy
 
-From the `ansible/` directory (`labup <playbook>` is an alias for this):
+From the `ansible/` directory:
 ```
 ansible-playbook playbooks/<playbook>.yml
 ```
@@ -34,7 +34,7 @@ A nightly drift check (`drift.yml`) runs the container playbooks with `--check -
     ansible-galaxy collection install -r ansible/requirements.yml
     git config core.hooksPath .githooks
 
-The second line enables the privacy hooks (see [PRIVACY.md](PRIVACY.md)). Both need `gitleaks`, which `labup desk` installs.
+The second line enables the privacy hooks (see [PRIVACY.md](PRIVACY.md)). Both need `gitleaks`, which `ansible-playbook playbooks/desk.yml` installs.
 
 ## Updates
 
@@ -42,9 +42,9 @@ Images are pinned. Renovate runs on nuc (systemd timer) and lists updates in the
 
 1. Tick an update on the dashboard (or start Renovate by hand: `sudo systemctl start renovate` on nuc).
 2. Read release notes in the pull request, then merge.
-3. `git pull`, then `labup <host> --check --diff`, then `labup <host>`.
+3. `git pull`, then `ansible-playbook playbooks/<host>.yml --check --diff`, then `ansible-playbook playbooks/<host>.yml`.
 
-Some updates skip the dashboard and automerge after CI passes (see `renovate.json5`). Merging only changes the repo; nothing deploys until `labup`. The nuc Caddy build is always approval-only. A few images are on `:latest` on purpose (see the playbooks).
+Some updates skip the dashboard and automerge after CI passes (see `renovate.json5`). Merging only changes the repo; nothing deploys until the playbook runs. The nuc Caddy build is always approval-only. A few images are on `:latest` on purpose (see the playbooks).
 
 ## Layout
 ```
