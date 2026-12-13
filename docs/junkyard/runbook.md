@@ -38,9 +38,9 @@ reboots.
 - 15, the Borg target: 15.1 to 15.3 done (pi4 moved 2026-12-11, its
   first nightly backup to junkyard 12-12). 15.4 (the other four) is next,
   after section 16's bulk copy.
-- 16, moving data from landfill: 16.1 (NFS mounts on the hosts) and 16.3
-  written; 16.2, the bulk copy, running since 2026-12-11. 16.4 not
-  written yet.
+- 16, moving data from landfill: 16.2, the bulk copy, done 2026-12-11 to
+  12-13 (5.2 TiB, no errors). 16.1 (NFS mounts on the hosts) and 16.3
+  written; 16.4 not written yet.
 
 Not written yet: each gets its steps when it's next.
 
@@ -1497,7 +1497,8 @@ Pushover ("Junkyard Dawg"). The play's role `junkyard_monitoring` sets up:
   the alert in `/var/lib/smartmontools/alerts/`, and a systemd path unit
   sends it.
 - **Hourly health check** (`junkyard-health.timer`): sanoid's snapshots are
-  recent, and the drives' temperature notice.
+  recent, the drives' temperature notice, each Borg repo written recently
+  (section 15), and the pool's fill (a notice at 70%, priority 1 at 80%).
 - **Boot check:** now also checks `junk` is imported and `ONLINE`.
 - **Watching the watchers:** if ZED, smartd, the sender or the health check
   fails, `junkyard-alert@` says so.
@@ -1511,6 +1512,7 @@ Pushover ("Junkyard Dawg"). The play's role `junkyard_monitoring` sets up:
 | SMART health failing, pending, reallocated or uncorrectable sectors up, a self-test failed | smartd | 1 |
 | A drive at 50 °C or more | smartd | 1 |
 | A drive at 45 °C or more | health check | 0 |
+| The pool 70% full / 80% full | health check | 0 / 1 |
 | Snapshots late / missing | health check | 0 / 1 |
 | The pool isn't imported or `ONLINE` at boot | boot check | 1 |
 
@@ -2126,7 +2128,7 @@ Plex scans.
 scripts, and each host's `findmnt -t nfs4` shows `xprtsec=mtls` on its
 `/mnt/junk` mounts.
 
-### 16.2 Bulk copy (started 2026-12-11)
+### 16.2 Bulk copy (done 2026-12-11 to 12-13)
 
 The first, long copy, made while landfill's data was still in use. The
 writers were stopped first (techtop: qBittorrent, Sonarr, Radarr,

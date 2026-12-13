@@ -4,7 +4,8 @@
 # =====================================================
 
 # Source: lab repo, ansible/files/motd/motd.sh (playbooks/motd.yml)
-# One-line login summary: host, OS, CPU, memory, uptime.
+# One-line login summary: host, OS, CPU, memory, uptime. On a host with ZFS
+# pools (junkyard), one more line per pool with how full it is.
 # Debian hosts: /etc/update-motd.d/99-shared-motd. desk, junkyard, deck: /usr/local/libexec/shared-motd.
 
 HOST=$(hostname -s)
@@ -29,3 +30,17 @@ mem_pct=$(( mem_used * 100 / mem_total ))
 
 echo "[$HOST · $OS]"
 echo "cpu: ${cpu}%  mem: ${mem_used_g}/${mem_total_g}G (${mem_pct}%)  up: $UPTIME"
+
+# ZFS pools: a 20-block bar of zpool list's CAP. zpool list needs no root.
+if command -v zpool >/dev/null 2>&1; then
+    zpool list -H -o name,alloc,size,free,capacity 2>/dev/null |
+    while read -r name alloc size free cap; do
+        pct=${cap%\%}
+        filled=$(( pct / 5 ))
+        bar=""
+        for ((i = 0; i < 20; i++)); do
+            if [ "$i" -lt "$filled" ]; then bar+="█"; else bar+="░"; fi
+        done
+        echo "$name: [$bar] ${pct}%  $alloc of $size, $free free"
+    done
+fi

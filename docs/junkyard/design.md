@@ -377,8 +377,15 @@ counters matters.
   confined) sends it. Chosen over a local policy module: no change to
   smartd's confinement at all.
 - **Health check** (hourly): `sanoid --monitor-snapshots` with sanoid's
-  default limits (catches sanoid stopping), and the 45 °C notice. Each
-  problem alerts once until it clears; the record is in `/run`.
+  default limits (catches sanoid stopping), the 45 °C notice, each Borg
+  repo written recently, and the pool's fill (`zpool list`'s CAP): a notice
+  at 70%, priority 1 at 80% (decided 2026-12-13, ahead of where ZFS starts
+  to slow down, about 80%). Each problem alerts once until it clears; the
+  record is in `/run`.
+- **How full the pool is, at a glance:** the login message shows a bar
+  per pool (`motd.yml`). `df` misleads here: each dataset shows its own
+  use plus the whole pool's free space. `zfs list -o space -r -d1 junk`
+  breaks it down per dataset.
 - **The boot check** also checks the pool is imported and `ONLINE`.
 - **Watching the watchers:** `OnFailure=junkyard-alert@` on ZED, smartd, the
   sender and the health check. A silent watcher looks the same as all well.

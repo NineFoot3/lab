@@ -25,3 +25,9 @@ junkyard_smart_test: false
 junkyard_borg_stale_hours: 36
 junkyard_borg_stale_hours_by_host:
   deck: 192
+
+# The pool's fill (zpool list's CAP), in percent: a notice (priority 0),
+# then priority 1. ZFS slows down past about 80%; these get ahead of it
+# (decided 2026-12-13).
+junkyard_pool_notice: 70
+junkyard_pool_crit: 80

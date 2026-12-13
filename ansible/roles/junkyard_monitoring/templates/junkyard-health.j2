@@ -12,6 +12,8 @@
 #      alerts at {{ junkyard_temp_crit }} °C, but at the lower limit it only writes a log line.
 #   3. Borg: has each client's repo been written recently? A client whose
 #      timer stopped sends nothing, so only junkyard can notice.
+#   4. The pool's fill: a notice (priority 0) at {{ junkyard_pool_notice }}%, priority 1 at
+#      {{ junkyard_pool_crit }}%. ZFS slows down as a pool fills; nothing else warns.
 # Each problem alerts once, then again only after it has cleared. The
 # record is in /run, so a problem still there after a reboot alerts again.
 set -u
@@ -64,5 +66,24 @@ if [ -d "$repo" ]; then
     fi
 fi
 {% endfor %}
+
+# 4. Pool fill, as zpool list's CAP (allocated / size). Each limit clears
+# 3 points under it, so a pool hovering at a limit alerts once.
+cap="$(/usr/sbin/zpool list -Hp -o capacity {{ junkyard_pool }})"
+if [ -n "$cap" ]; then
+    space="$(/usr/sbin/zpool list -H -o alloc,size,free {{ junkyard_pool }} | awk '{ print $1 " used of " $2 ", " $3 " free" }')"
+    hint="Notice at {{ junkyard_pool_notice }}%, alert at {{ junkyard_pool_crit }}%: ZFS slows down as the pool fills. What's using it: zfs list -o space -r -d1 {{ junkyard_pool }}"
+    if [ "$cap" -ge {{ junkyard_pool_crit }} ]; then
+        alert pool-crit 1 "junkyard: pool {{ junkyard_pool }} ${cap}% full" "$space. $hint"
+        touch "$state/pool-notice"   # the notice is implied; don't send it too
+    else
+        [ "$cap" -le {{ junkyard_pool_crit | int - 3 }} ] && cleared pool-crit
+        if [ "$cap" -ge {{ junkyard_pool_notice }} ]; then
+            alert pool-notice 0 "junkyard: pool {{ junkyard_pool }} ${cap}% full" "$space. $hint"
+        elif [ "$cap" -le {{ junkyard_pool_notice | int - 3 }} ]; then
+            cleared pool-notice
+        fi
+    fi
+fi
 
 exit 0
