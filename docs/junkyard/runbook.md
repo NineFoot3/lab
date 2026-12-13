@@ -2011,7 +2011,7 @@ host playbook. Why: [design: Moving data from landfill](design.md#moving-data-fr
 | `Storage/kiwix/` | `junk/kiwix` | nuc (kiwix-server) | 16.3, with the Podman move |
 | `Storage/qbittorrent/` | `junk/bittorrent` | techtop (qBittorrent, the *arr) | 16.3, with the Podman move |
 | `Storage/media/` (not `tdarr_workshop/`) | `junk/media` | techtop (Plex, the *arr, Tautulli, Audiobookshelf, Pinchflat), deck (Tdarr) | 16.3, with the Podman move, after Tdarr's current job |
-| `Storage/archive_work_through`, `os store`, `software store` | `junk/storage` | nothing yet (macbook over Samba, later) | 16.3 |
+| `Storage/archive_work_through`, `os store`, `software store` | `junk/storage` | desk (macbook over Samba, later) | 16.3 |
 | Syncthing, `emulation`, HA's backups, the host folders | see the dataset list | | 16.4, not written yet |
 
 ### 16.1 Deploy the NFS mounts
@@ -2029,70 +2029,98 @@ recovery (a container stopped for the move stays stopped).
 |---|---|
 | techtop | `/mnt/junk/media`, `/mnt/junk/bittorrent` |
 | deck | `/mnt/junk/media` |
-| desk | `/mnt/junk/games` |
+| desk | `/mnt/junk/games`, `media`, `storage`, `syncthing`; `bittorrent` and `kiwix` read-only |
 | nuc | `/mnt/junk/kiwix`, `/mnt/junk/syncthing` |
 | pi4 | nothing new; the new scripts only |
 
+desk is new on five exports (decided 2026-12-12; design.md, "Datasets"),
+so junkyard's exports change first. Read-only is set on junkyard, per
+host (`nfs_ro:` in `host_vars/junkyard.yml`): desk can look in
+bittorrent and kiwix but not change them. To fix something there by hand,
+log in to junkyard: `richard` there is uid 1000, which owns every file in
+the shared datasets, so no `sudo` is needed.
+
 Nothing uses the new mounts until a container's bind mounts change, so
 this can go out ahead of the move. One host at a time, outside 04:00 to
-05:59 (the play refuses then, and while Borg runs). desk first: it's here,
-and only has `games`. deck must be docked.
+05:59 (the play refuses then, and while Borg runs). desk first: it's
+here, and no container uses its mounts. deck must be docked.
 
-1. **desk:** Dry run:
+1. **desk:** Dry run of junkyard's exports. Expect one change, the
+   exports file: desk added to media, bittorrent, kiwix, storage and
+   syncthing, with `ro` on bittorrent and kiwix:
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags nfs --check --diff
+   ```
+2. **desk:** The real run (it re-exports; mounted clients carry on):
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags nfs
+   ```
+3. **junkyard:** The exports. Expect desk's address on those five, with
+   `ro` on bittorrent and kiwix and `rw` everywhere else:
+   ```
+   sudo exportfs -v
+   ```
+4. **desk:** Dry run of the mounts:
    ```
    ansible-playbook playbooks/shares.yml --limit desk --check --diff
    ```
-   Expect changes: `fstab nfs4 lines` (`/mnt/junk/games`),
+   Expect changes: `fstab nfs4 lines` (six `/mnt/junk/...` lines),
    `shares-recovery.conf` (`SERVER_ADDR`, `SERVER_PORT`, `MOUNTS`,
    `MOUNT_SERVER` in place of `NAS_IP`), `shares-common.sh`, both scripts.
    `Start the NFS automounts` is skipped: its unit only exists after the
    real run's daemon-reload.
-2. **desk:** The real run:
+5. **desk:** The real run:
    ```
    ansible-playbook playbooks/shares.yml --limit desk
    ```
-3. **desk:** Run it again. Expect `changed=0`:
+6. **desk:** Run it again. Expect `changed=0`:
    ```
    ansible-playbook playbooks/shares.yml --limit desk
    ```
-4. **desk:** The fstab line. Expect `junkyard.<domain>:/junk/games
-   /mnt/junk/games nfs4 vers=4.2,hard,xprtsec=mtls,...`:
+7. **desk:** The fstab lines. Expect one per dataset, each like
+   `junkyard.<domain>:/junk/games /mnt/junk/games nfs4 vers=4.2,hard,xprtsec=mtls,...`:
    ```
    grep /mnt/junk /etc/fstab
    ```
-5. **desk:** Use the mount, which mounts it. Expect the dataset's folders
-   (empty for `games` until 16.4):
+8. **desk:** Use a mount, which mounts it. Expect the dataset's folders
+   (`games` is empty until 16.4; `media` has 16.2's copy):
    ```
-   ls -la /mnt/junk/games
+   ls -la /mnt/junk/games /mnt/junk/media
    ```
-6. **desk:** It's NFS 4.2 over TLS. Expect `nfs4`, `vers=4.2`, `hard` and
-   `xprtsec=mtls` in the options:
+9. **desk:** It's NFS 4.2 over TLS. Expect `nfs4`, `vers=4.2`, `hard` and
+   `xprtsec=mtls` in the options of both:
    ```
    findmnt -t nfs4
    ```
-7. **desk:** A write lands as 1000:1000 (`all_squash`), even from root.
-   Expect `1000 1000` on the file:
-   ```
-   sudo touch /mnt/junk/games/.write-test && ls -ln /mnt/junk/games/.write-test
-   ```
-8. **desk:** Remove it:
-   ```
-   sudo rm /mnt/junk/games/.write-test
-   ```
-9. **desk:** After a minute, the health check is happy. Expect `up`:
-   ```
-   cat /var/lib/shares-recovery/state
-   ```
-10. **desk:** And it logged no problems. Expect no `unreachable`,
+10. **desk:** A write lands as 1000:1000 (`all_squash`), even from root.
+    Expect `1000 1000` on the file:
+    ```
+    sudo touch /mnt/junk/games/.write-test && ls -ln /mnt/junk/games/.write-test
+    ```
+11. **desk:** Remove it:
+    ```
+    sudo rm /mnt/junk/games/.write-test
+    ```
+12. **desk:** kiwix is read-only from desk. Expect `Read-only file
+    system`:
+    ```
+    touch /mnt/junk/kiwix/.write-test
+    ```
+13. **desk:** After a minute, the health check is happy. Expect `up`:
+    ```
+    cat /var/lib/shares-recovery/state
+    ```
+14. **desk:** And it logged no problems. Expect no `unreachable`,
     `recovering` or `FAILED` lines:
     ```
     journalctl -u check-shares-health --since -5min --no-pager
     ```
 
-Then the others, one at a time: nuc, techtop, deck, pi4. For each, steps 1
-to 3 with `--limit <host>`, then on that host steps 4 to 10 with its own
-datasets in place of `games` (pi4: only steps 9 and 10). Don't leave
-`.write-test` files behind: `media` is what Plex scans.
+Then the others, one at a time: nuc, techtop, deck, pi4. For each, steps 4
+to 6 with `--limit <host>`, then on that host steps 7 to 11, 13 and 14,
+with one of its own datasets in place of `games` and `media` (pi4: only
+steps 13 and 14). Don't leave `.write-test` files behind: `media` is what
+Plex scans.
 
 **Done when:** every host's health check state is `up` with the new
 scripts, and each host's `findmnt -t nfs4` shows `xprtsec=mtls` on its

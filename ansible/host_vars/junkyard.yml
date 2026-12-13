@@ -36,19 +36,20 @@ junkyard_data_luks:
 # runaway host can't fill the pool (refquota: the live data only, so the
 # snapshots of what Borg has since pruned don't eat into it). snapshots: the
 # sanoid template (roles/junkyard_sanoid/defaults), or none. nfs: the hosts it's exported to, by
-# their name in private_ips (lab-private); none if left out.
+# their name in private_ips (lab-private); none if left out. nfs_ro: those of
+# them that get it read-only (desk, where nothing should change by hand).
 # Removing an entry here never destroys a dataset: that's by hand.
 junkyard_pool: junk
 junkyard_pool_props:
   setuid: "off"
   devices: "off"
 junkyard_datasets:
-  - { name: media, props: { recordsize: 1M }, owner: 1000, mode: "0755", snapshots: none, nfs: [techtop, deck] }
-  - { name: bittorrent, owner: 1000, mode: "0755", snapshots: none, nfs: [techtop] }
+  - { name: media, props: { recordsize: 1M }, owner: 1000, mode: "0755", snapshots: none, nfs: [techtop, deck, desk] }
+  - { name: bittorrent, owner: 1000, mode: "0755", snapshots: none, nfs: [techtop, desk], nfs_ro: [desk] }
   - { name: games, owner: 1000, mode: "0755", snapshots: standard, nfs: [desk] }
-  - { name: kiwix, owner: 1000, mode: "0755", snapshots: none, nfs: [nuc] }
-  - { name: storage, owner: 1000, mode: "0755", snapshots: standard }
-  - { name: syncthing, owner: 1000, mode: "0755", snapshots: standard, nfs: [nuc] }
+  - { name: kiwix, owner: 1000, mode: "0755", snapshots: none, nfs: [nuc, desk], nfs_ro: [desk] }
+  - { name: storage, owner: 1000, mode: "0755", snapshots: standard, nfs: [desk] }
+  - { name: syncthing, owner: 1000, mode: "0755", snapshots: standard, nfs: [nuc, desk] }
   - { name: homeassistant, owner: 1000, mode: "0755", snapshots: backups, nfs: [ha] }
   - { name: backups, owner: 0, mode: "0755", snapshots: none }
   - { name: backups/nuc, props: { refquota: 50G }, owner: "{{ junkyard_borg_users.nuc }}", mode: "0700", snapshots: backups }

@@ -222,13 +222,13 @@ are set before the copy from landfill. Mountpoints are `/junk/<name>`.
 
 | Dataset | Holds (from landfill) | Snapshots | Exported to |
 |---|---|---|---|
-| `junk/media` | `Storage/media/`: movies, TV, anime, YouTube, audiobooks, podcasts. `recordsize=1M` | none | techtop, deck (NFS) |
-| `junk/bittorrent` | `Storage/qbittorrent/` | none | techtop (NFS) |
+| `junk/media` | `Storage/media/`: movies, TV, anime, YouTube, audiobooks, podcasts. `recordsize=1M` | none | techtop, deck, desk (NFS) |
+| `junk/bittorrent` | `Storage/qbittorrent/` | none | techtop; desk read-only (NFS) |
 | `junk/games` | Emulation: ROMs, the front end's media, saves and save states (from Syncthing's `emulation` folder) | `standard` | desk (NFS) |
 | `junk/tdarr` | Tdarr's `/temp` (today `media/tdarr_workshop`), **only if it stays on the NAS** | none | deck (NFS) |
-| `junk/kiwix` | `Storage/kiwix/` | none | nuc (NFS) |
-| `junk/storage` | `archive_work_through`, `os store`, `software store` | `standard` | nothing yet (macbook over Samba, later) |
-| `junk/syncthing` | `universal/syncthing/` (minus `emulation`) | `standard` | nuc (NFS) |
+| `junk/kiwix` | `Storage/kiwix/` | none | nuc; desk read-only (NFS) |
+| `junk/storage` | `archive_work_through`, `os store`, `software store` | `standard` | desk (NFS); macbook over Samba, later |
+| `junk/syncthing` | `universal/syncthing/` (minus `emulation`) | `standard` | nuc, desk (NFS) |
 | `junk/backups/<host>` | Each host's Borg repo, plus pi4's `certs/` and techtop's `audiobookshelf_metadata/` | `backups` | nothing: Borg over SSH |
 | `junk/homeassistant` | HA's backup tarballs | `backups` | HA (NFS, from HAOS's network storage) |
 
@@ -249,6 +249,12 @@ Why:
   leave Syncthing: only desk ever used that folder.
 - **homeassistant on the `backups` template:** it holds nightly tarballs, not
   live data.
+- **desk gets everything but the backups** (decided 2026-12-12): it's where
+  everything is done, and it already mounts all of landfill. Read-only on
+  bittorrent and kiwix: only qBittorrent and the ZIM updater should change
+  those. Fixing something there by hand is done on junkyard itself, where
+  `richard` is uid 1000 and so owns every file in the shared datasets. Not
+  `backups/` (Borg over SSH only) or homeassistant (restores go through HA).
 
 What the play sets (runbook section 10):
 
@@ -301,7 +307,7 @@ on SMB, unchanged; clients mount both during the move, one folder at a time.
   - The play writes `/etc/exports.d/lab.exports` from those lists, not ZFS's `sharenfs` property. With `sharenfs`, ZFS writes its own exports file, so one setting would be in two places. A plain exports file is also the standard RHEL way (`exportfs`, `/etc/exports.d`).
   - NFSv4 only: `vers3=n` in `/etc/nfs.conf.d/lab.conf`, and `rpcbind` and `rpc-statd` masked (only v3 uses them), so port 111 stays closed.
   - firewalld opens 2049/tcp to each client's address only.
-  - Options on every export: `rw,sync,no_subtree_check,sec=sys,all_squash,anonuid=1000,anongid=1000`. `sync` means a write is on disk before the client hears it's done.
+  - Options on every export: `rw,sync,no_subtree_check,sec=sys,all_squash,anonuid=1000,anongid=1000`, with `ro` in place of `rw` for a host in the dataset's `nfs_ro:` list (desk on bittorrent and kiwix). `sync` means a write is on disk before the client hears it's done.
   - deck is exported to its wired address only. Over Wi-Fi or WireGuard it gets nothing, which is fine: Tdarr runs docked.
 - **What stops another machine pretending to be a client, with exports alone: only its IP address.** (NFS over TLS, below, closes this for every client but HA.) With `sec=sys` there's no login or key. junkyard checks the address a request comes from and believes the uid the client sends; `all_squash` makes that uid not matter. Anything on the LAN that takes a client's address (unplug techtop, set another machine to techtop's static IP, plug it in) gets that client's shares, read and write, as 1000. Host names play no part: the exports list addresses.
   - What it can't do: reach a share its address isn't listed for, write as root, see anything outside the exported datasets, or touch `backups/` (Borg goes over SSH, with keys).

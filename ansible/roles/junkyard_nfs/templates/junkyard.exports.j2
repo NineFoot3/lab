@@ -4,11 +4,12 @@
 
 # Source: lab repo, ansible/roles/junkyard_nfs/templates/junkyard.exports.j2 (playbooks/junkyard.yml)
 # One line per exported dataset, from the nfs: lists in the play. Each host
-# by its address; every write is squashed to 1000:1000. xprtsec=mtls: the
+# by its address, read-write unless the dataset's nfs_ro: lists it; every
+# write is squashed to 1000:1000. xprtsec=mtls: the
 # client must also present a certificate from the lab NFS CA (nfs-tls.yml).
 
 {% for d in junkyard_datasets if d.nfs is defined %}
 # {{ d.nfs | join(', ') }}
-/{{ junkyard_pool }}/{{ d.name }} {% for h in d.nfs %}{{ private_ips[h] }}({{ junkyard_nfs_options }}{{ '' if h in junkyard_nfs_tls_exempt else ',xprtsec=mtls' }}){{ ' ' if not loop.last else '' }}{% endfor %}
+/{{ junkyard_pool }}/{{ d.name }} {% for h in d.nfs %}{{ private_ips[h] }}({{ 'ro' if h in d.nfs_ro | default([]) else 'rw' }},{{ junkyard_nfs_options }}{{ '' if h in junkyard_nfs_tls_exempt else ',xprtsec=mtls' }}){{ ' ' if not loop.last else '' }}{% endfor %}
 
 {% endfor %}

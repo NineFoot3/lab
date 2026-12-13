@@ -7,6 +7,15 @@
     quiet: true
   loop: "{{ junkyard_nfs_clients }}"
 
+- name: Every read-only client is also in the dataset's nfs list
+  ansible.builtin.assert:
+    that: item.nfs_ro | default([]) | difference(item.nfs | default([])) | length == 0
+    fail_msg: "{{ item.name }}: nfs_ro lists a host that isn't in its nfs list."
+    quiet: true
+  loop: "{{ junkyard_datasets }}"
+  loop_control:
+    label: "{{ item.name }}"
+
 - name: NFS server package
   ansible.builtin.dnf:
     name: nfs-utils
