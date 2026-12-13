@@ -106,7 +106,7 @@
           GSP_QBT_PASSWORD: "{{ vault_qbittorrent_pass }}"
         volumes:
           - /srv/containers/qbittorrent:/config
-          - /mnt/storage/qbittorrent:/downloads
+          - /mnt/junk/bittorrent:/downloads
         # Shares gluetun's network namespace, which is gone after gluetun restarts
         # or is recreated (a port or env change), so qbittorrent is recreated with it.
         recreate: "{{ gluetun.changed }}"
@@ -131,15 +131,15 @@
           - /dev/dri:/dev/dri  # Intel Quick Sync
         volumes:
           - /srv/containers/plex:/config
-          - /mnt/storage/media/tv:/tv
-          - /mnt/storage/media/tv-high:/tv-high
-          - /mnt/storage/media/movies:/movies
-          - /mnt/storage/media/movies-high:/movies-high
-          - /mnt/storage/media/anime:/anime
-          - /mnt/storage/media/youtube/shows:/youtube
-          - /mnt/storage/media/youtube/bedtime:/bedtime
-          - /mnt/storage/media/youtube/musicvideos:/music-videos
-          - /mnt/storage/media/youtube/audioonly:/yt-audioonly
+          - /mnt/junk/media/tv:/tv
+          - /mnt/junk/media/tv-high:/tv-high
+          - /mnt/junk/media/movies:/movies
+          - /mnt/junk/media/movies-high:/movies-high
+          - /mnt/junk/media/anime:/anime
+          - /mnt/junk/media/youtube/shows:/youtube
+          - /mnt/junk/media/youtube/bedtime:/bedtime
+          - /mnt/junk/media/youtube/musicvideos:/music-videos
+          - /mnt/junk/media/youtube/audioonly:/yt-audioonly
         restart_policy: unless-stopped
         state: started
 
@@ -245,10 +245,10 @@
           PGID: "{{ stack_env.gid }}"
         volumes:
           - /srv/containers/sonarr:/config
-          - /mnt/storage/media/tv:/tv
-          - /mnt/storage/media/tv-high:/tv-high
-          - /mnt/storage/media/anime:/anime
-          - /mnt/storage/qbittorrent:/downloads
+          - /mnt/junk/media/tv:/tv
+          - /mnt/junk/media/tv-high:/tv-high
+          - /mnt/junk/media/anime:/anime
+          - /mnt/junk/bittorrent:/downloads
         networks:
           - name: dc1_default
         restart_policy: unless-stopped
@@ -269,9 +269,9 @@
           PGID: "{{ stack_env.gid }}"
         volumes:
           - /srv/containers/radarr:/config
-          - /mnt/storage/media/movies:/movies
-          - /mnt/storage/media/movies-high:/movies-high
-          - /mnt/storage/qbittorrent:/downloads
+          - /mnt/junk/media/movies:/movies
+          - /mnt/junk/media/movies-high:/movies-high
+          - /mnt/junk/bittorrent:/downloads
         networks:
           - name: dc1_default
         restart_policy: unless-stopped
@@ -290,8 +290,8 @@
           TZ: "{{ stack_env.tz }}"
         volumes:
           - /srv/containers/audiobookshelf:/config
-          - /mnt/storage/media/books-audio:/audiobooks
-          - /mnt/storage/media/podcasts:/podcasts
+          - /mnt/junk/media/books-audio:/audiobooks
+          - /mnt/junk/media/podcasts:/podcasts
           - /mnt/backups/audiobookshelf_metadata:/metadata
         networks:
           - name: dc1_default
@@ -313,7 +313,7 @@
           PGID: "{{ stack_env.gid }}"
         volumes:
           - /srv/containers/pinchflat:/config
-          - /mnt/storage/media/youtube:/downloads
+          - /mnt/junk/media/youtube:/downloads
         networks:
           - name: dc1_default
         restart_policy: unless-stopped

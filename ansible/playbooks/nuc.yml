@@ -263,7 +263,7 @@
           PGID: "{{ stack_env.gid }}"
         command: ["*.zim"]  # loads all .zim files
         volumes:
-          - /mnt/storage/kiwix/zim:/data
+          - /mnt/junk/kiwix/zim:/data
         networks:
           - name: dc1_default
         restart_policy: unless-stopped

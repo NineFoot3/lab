@@ -2010,9 +2010,9 @@ host playbook. Why: [design: Moving data from landfill](design.md#moving-data-fr
 
 | From landfill | To | Used by | Moves |
 |---|---|---|---|
-| `Storage/kiwix/` | `junk/kiwix` | nuc (kiwix-server) | 16.3, with the Podman move |
-| `Storage/qbittorrent/` | `junk/bittorrent` | techtop (qBittorrent, the *arr) | 16.3, with the Podman move |
-| `Storage/media/` (not `tdarr_workshop/`) | `junk/media` | techtop (Plex, the *arr, Tautulli, Audiobookshelf, Pinchflat), deck (Tdarr) | 16.3, with the Podman move, after Tdarr's current job |
+| `Storage/kiwix/` | `junk/kiwix` | nuc (kiwix-server) | 16.3 |
+| `Storage/qbittorrent/` | `junk/bittorrent` | techtop (qBittorrent, the *arr) | 16.3, with media |
+| `Storage/media/` (not `tdarr_workshop/`) | `junk/media` | techtop (Plex, the *arr, Tautulli, Audiobookshelf, Pinchflat), deck (Tdarr) | 16.3, after Tdarr's current job |
 | `Storage/archive_work_through`, `os store`, `software store` | `junk/storage` | desk (macbook over Samba, later) | 16.3 |
 | Syncthing, `emulation`, HA's backups, the host folders | see the dataset list | | 16.4, not written yet |
 
@@ -2165,43 +2165,151 @@ nothing else on junkyard needs it.
 
 ### 16.3 Catch-up and switch
 
-For each row in 16's table, in one sitting: the folder's writers stay
-stopped, a catch-up pass copies what changed since 16.2 and deletes what
-was deleted, then its containers move to `/mnt/junk/...`. kiwix,
-bittorrent and media switch with the Podman move, whose steps change the
-containers' bind mounts. `storage` has no containers and moves at any
-time.
+Under Docker (decided 2026-12-13): the move to Podman comes later, when
+each host is rebuilt, so the data doesn't wait for it. The playbooks
+already point at junkyard (`nuc.yml`, `kiwix.yml`, `techtop.yml`,
+`deck.yml`); running one is that host's switch. Each host needs 16.1 done
+first, and landfill's `Storage` share on junkyard's `/mnt` (16.2 step 1).
 
-Before media: Tdarr's current job has finished and its nodes are paused
-in its web UI, so no new job starts; and Plex is stopped. Before
-bittorrent: in qBittorrent's web UI, Settings → Advanced → Disk IO type
-**POSIX-compliant** (its default memory-maps files, which does badly on a
-network share).
+For each folder: its writers stay stopped (since 16.2), a catch-up pass
+copies what changed since 16.2 and deletes what was deleted, then the
+playbook moves its containers. `--delete` makes junkyard match landfill,
+so every pass gets a dry run first. Run the copies in tmux (16.2 step 2,
+or `tmux attach -t copy`).
 
-1. **junkyard:** Mount landfill's `Storage` share, if it isn't on `/mnt`
-   still (16.2 step 1).
-2. **junkyard:** tmux (16.2 step 2), or `tmux attach -t copy`.
-3. **junkyard (in tmux):** Dry run of the catch-up for one folder, here
-   media. `--delete` makes junkyard match landfill: check the list before
-   anything is deleted. Expect a short list (files changed since 16.2;
-   `deleting` only for files really gone from landfill):
+Three sittings, in any order:
+
+- **kiwix** (nuc): any time.
+- **media and bittorrent together** (techtop, deck): qBittorrent, Sonarr
+  and Radarr mount both, so one run of `techtop.yml` moves both. Only after
+  Tdarr's current job has finished.
+- **storage**: no containers, any time.
+
+Two things stay on landfill for now: Audiobookshelf's metadata
+(`/mnt/backups/audiobookshelf_metadata`, a host folder: 16.4) and Tdarr's
+`/temp` (`media/tdarr_workshop`: waits for the decision on Tdarr's cache).
+
+#### kiwix
+
+1. **junkyard:** landfill is mounted. Expect `/mnt is a mountpoint`:
+   ```
+   mountpoint /mnt
+   ```
+2. **junkyard (in tmux):** Dry run. kiwix-server has been stopped since
+   16.2, so expect little or nothing:
+   ```
+   sudo rsync -rt --delete --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --dry-run --itemize-changes /mnt/kiwix/ /junk/kiwix/
+   ```
+3. **junkyard (in tmux):** The catch-up:
+   ```
+   sudo rsync -rt --delete --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --stats /mnt/kiwix/ /junk/kiwix/
+   ```
+4. **desk:** Dry run of nuc. Expect `kiwix-server` changed (its `/data`
+   mount, and started), and nothing else:
+   ```
+   ansible-playbook playbooks/nuc.yml --check --diff
+   ```
+5. **desk:** The real run:
+   ```
+   ansible-playbook playbooks/nuc.yml
+   ```
+6. **desk:** Dry run of the ZIM updater. Expect one change, its unit's
+   `KIWIX_ZIM_DIR`:
+   ```
+   ansible-playbook playbooks/kiwix.yml --check --diff
+   ```
+7. **desk:** The real run:
+   ```
+   ansible-playbook playbooks/kiwix.yml
+   ```
+8. **nuc:** kiwix-server reads junkyard. Expect `/mnt/junk/kiwix/zim`:
+   ```
+   docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' kiwix-server
+   ```
+9. **Browser:** Kiwix's page lists the ZIMs, and one opens.
+
+#### media and bittorrent
+
+1. **Tdarr's web UI:** its current job has finished. Pause the nodes, so no
+   new job starts.
+2. **techtop:** Stop Plex, the last thing reading media on landfill:
+   ```
+   docker stop plex
+   ```
+3. **junkyard:** landfill is mounted. Expect `/mnt is a mountpoint`:
+   ```
+   mountpoint /mnt
+   ```
+4. **junkyard (in tmux):** Dry run of bittorrent. Expect little: its
+   writers have been stopped since 16.2:
+   ```
+   sudo rsync -rt --delete --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --dry-run --itemize-changes /mnt/qbittorrent/ /junk/bittorrent/
+   ```
+5. **junkyard (in tmux):** The catch-up:
+   ```
+   sudo rsync -rt --delete --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --stats /mnt/qbittorrent/ /junk/bittorrent/
+   ```
+6. **junkyard (in tmux):** Dry run of media. Expect Tdarr's finished
+   transcodes (a new file, `deleting` its original) and little else:
    ```
    sudo rsync -rt --delete --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --exclude=/tdarr_workshop/ --dry-run --itemize-changes /mnt/media/ /junk/media/
    ```
-   For the others: `/mnt/kiwix/ /junk/kiwix/`, `/mnt/qbittorrent/
-   /junk/bittorrent/` (without the `tdarr_workshop` exclude), and for
-   storage each of the three folders into `/junk/storage/` (no trailing
-   `/` on the source, as in 16.2).
-4. **junkyard (in tmux):** The same without `--dry-run --itemize-changes`,
-   with `--stats`.
-5. **junkyard:** Unmount landfill when the last folder is done:
+7. **junkyard (in tmux):** The catch-up:
    ```
-   sudo umount /mnt
+   sudo rsync -rt --delete --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --exclude=/tdarr_workshop/ --stats /mnt/media/ /junk/media/
    ```
+8. **desk:** Dry run of techtop. Expect the `/mnt/junk` mounts on
+   qbittorrent, plex, sonarr, radarr, audiobookshelf and pinchflat, and the
+   stopped containers started:
+   ```
+   ansible-playbook playbooks/techtop.yml --check --diff
+   ```
+9. **desk:** The real run:
+   ```
+   ansible-playbook playbooks/techtop.yml
+   ```
+10. **qBittorrent's web UI:** Settings → Advanced → Disk IO type:
+    **POSIX-compliant**, then Save. Its default memory-maps files, which
+    does badly on a network share.
+11. **techtop:** Restart qBittorrent, so the setting takes effect:
+    ```
+    docker restart qbittorrent
+    ```
+12. **desk:** Dry run of deck. Expect `tdarr` changed (its media mounts;
+    `/temp` stays):
+    ```
+    ansible-playbook playbooks/deck.yml --check --diff
+    ```
+13. **desk:** The real run:
+    ```
+    ansible-playbook playbooks/deck.yml
+    ```
+14. **techtop:** Plex reads junkyard. Expect only `/mnt/junk/media/...`
+    paths:
+    ```
+    docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' plex
+    ```
+15. **Browser:** a movie plays in Plex; Sonarr's and Radarr's System →
+    Status show no health errors; qBittorrent's torrents resume.
+16. **Tdarr's web UI:** Unpause the nodes.
 
-The containers' switch (bind mounts to `/mnt/junk/...`, then start) is in
-the Podman move's steps. Once a folder has switched, its copy on landfill
-is left as it is, read-only in practice, until landfill is retired.
+#### storage
+
+1. **junkyard (in tmux):** Dry run, one folder at a time (`os store` and
+   `software store` the same way). No trailing `/` on the source: the folder
+   itself is copied into `/junk/storage/`:
+   ```
+   sudo rsync -rt --delete --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --dry-run --itemize-changes /mnt/archive_work_through /junk/storage/
+   ```
+2. **junkyard (in tmux):** The same three without `--dry-run
+   --itemize-changes`, with `--stats`.
+
+When kiwix, media, bittorrent and storage are all done:
+
+- **junkyard:** Unmount landfill: `sudo umount /mnt`.
+
+Once a folder has switched, its copy on landfill stays as it is, unused,
+until landfill is retired.
 
 ### 16.4 The rest
 

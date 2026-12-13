@@ -453,8 +453,10 @@ Decided 2026-12-11 (runbook section 15):
   shell in tmux, not `systemd-run`: that runs rsync as `rsync_t`, which may
   not read CIFS files; the boolean `rsync_use_cifs` stays off. Runbook
   section 16.
-- **With the Podman move:** kiwix, bittorrent and media switch when their
-  containers do, so their bind mounts change once.
+- **Under Docker, not with the Podman move** (decided 2026-12-13): Podman
+  comes when each host is rebuilt as RHEL, much later, and the services
+  shouldn't stay stopped until then. media and bittorrent switch together:
+  qBittorrent, Sonarr and Radarr mount both.
 - Home Assistant's backups (to `junk/homeassistant` over NFS) and the
   macbook's Finder mounts.
 - Syncthing's folders to `junk/syncthing`, and the `emulation` folder to

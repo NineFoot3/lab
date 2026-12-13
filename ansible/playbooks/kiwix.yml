@@ -30,7 +30,7 @@
     # Renovate bumps these two together (see renovate.json5). Keep them adjacent
     kiwix_updater_tag: v3.5
     kiwix_updater_version: b7512275375f0391a6d7d36b9c6dc0f77578d455
-    kiwix_zim_dir: /mnt/storage/kiwix/zim
+    kiwix_zim_dir: /mnt/junk/kiwix/zim
     kiwix_container: kiwix-server
 
   tasks:

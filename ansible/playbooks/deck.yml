@@ -116,14 +116,14 @@
           - /srv/containers/tdarr/server:/app/server
           - /srv/containers/tdarr/configs:/app/configs
           - /srv/containers/tdarr/logs:/app/logs
-          - /mnt/storage/media/tv:/tv
-          - /mnt/storage/media/tv-high:/tv-high
-          - /mnt/storage/media/movies:/movies
-          - /mnt/storage/media/movies-high:/movies-high
-          - /mnt/storage/media/anime:/anime
-          - /mnt/storage/media/youtube/shows:/youtube-shows
-          - /mnt/storage/media/youtube/musicvideos:/youtube-musicvideos
-          - /mnt/storage/media/youtube/audioonly:/youtube-audioonly
+          - /mnt/junk/media/tv:/tv
+          - /mnt/junk/media/tv-high:/tv-high
+          - /mnt/junk/media/movies:/movies
+          - /mnt/junk/media/movies-high:/movies-high
+          - /mnt/junk/media/anime:/anime
+          - /mnt/junk/media/youtube/shows:/youtube-shows
+          - /mnt/junk/media/youtube/musicvideos:/youtube-musicvideos
+          - /mnt/junk/media/youtube/audioonly:/youtube-audioonly
           - /mnt/storage/media/tdarr_workshop:/temp
         restart_policy: unless-stopped
         state: started
