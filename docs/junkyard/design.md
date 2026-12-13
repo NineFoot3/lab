@@ -409,8 +409,9 @@ Decided 2026-12-11 (runbook section 15):
   temporary read-only CIFS mount, with the same keys and passphrases. A
   host's copy and switch happen in one sitting, between backups; one run
   with `LAB_BORG_RELOCATED_OK=yes` accepts the new place.
-- **Rollout:** pi4 first, alone; the other four together once pi4's nightly
-  backup has worked. landfill's copies stay untouched as the fallback until
+- **Rollout:** pi4 first, alone; nuc, deck and desk together once pi4's
+  nightly backup has worked; techtop last, after the bulk copy of
+  landfill's data (it would compete for landfill's disks). landfill's copies stay untouched as the fallback until
   landfill is emptied.
 - **Missed backups:** junkyard's hourly health check alerts if a repo
   hasn't been written for 36 hours (deck: 8 days, it travels). Each host

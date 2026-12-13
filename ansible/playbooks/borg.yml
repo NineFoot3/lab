@@ -32,7 +32,7 @@
     borg_home_only_hosts: [deck]
     borg_ac_online: /sys/class/power_supply/ACAD/online
     # Repos moved to junkyard (runbook section 15).
-    borg_junkyard_hosts: [pi4]
+    borg_junkyard_hosts: [pi4, nuc, deck, desk]
     borg_on_junkyard: "{{ inventory_hostname in borg_junkyard_hosts }}"
     # junkyard's own settings (host_vars/junkyard.yml).
     borg_junkyard: "{{ hostvars['junkyard'] }}"

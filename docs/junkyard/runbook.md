@@ -35,7 +35,9 @@ reboots.
 
 **Next**
 
-- 15, the Borg target: steps written, not run yet.
+- 15, the Borg target: 15.1 to 15.3 done (pi4 moved 2026-12-11, its
+  first nightly backup to junkyard 12-12). 15.4 (nuc, deck, desk) is
+  next; 15.5 (techtop) after section 16's bulk copy.
 
 Not written yet: each gets its steps when it's next.
 
@@ -1679,8 +1681,9 @@ the hosts back up to junkyard over SSH instead of to landfill over CIFS.
 - The backup scripts, schedule, prune rules and alerts don't change. Only
   where the repo is.
 
-pi4 goes first, alone (15.3). The other four follow once pi4's nightly
-backup has worked (15.4). Each host's copy and switch happen in one sitting:
+pi4 goes first, alone (15.3). nuc, deck and desk follow once pi4's nightly
+backup has worked (15.4). techtop goes last (15.5), after section 16's
+bulk copy, which reads from landfill's disks too. Each host's copy and switch happen in one sitting:
 a backup to landfill between the copy and the switch would leave two
 different repos with the same ID. landfill's copies stay as they are, as
 the fallback, until landfill is emptied (section 16). Why all of it:
@@ -1854,29 +1857,66 @@ problems, and junkyard's health check only on a repo left unwritten for 36
 hours. On the next Thursday, `journalctl -t borg-check --since today` on
 pi4 should end in `borg check completed successfully`.
 
-### 15.4 Move the rest
+### 15.4 Move nuc, deck and desk
 
-After 15.3's next-morning steps. techtop, nuc, deck and desk move together, in
-one sitting (copying all four is about 80 GB, a few minutes). deck must be
-docked, as always for Borg.
+After 15.3's next-morning steps. nuc, deck and desk move together, in one
+sitting, with 15.3's time limits. deck must be docked, as always for Borg.
 
-1. **desk:** In `ansible/playbooks/borg.yml`, set
-   `borg_junkyard_hosts: [pi4, techtop, nuc, deck, desk]` (nvim), and
-   commit it.
-2. For each of techtop, nuc, deck and desk: 15.3 steps 1 to 8, with the
-   host's name in place of `pi4`.
-3. **desk:** Dry run, then the real run, then `changed=0`, as in 15.3 steps 9
-   to 11:
+landfill's `Storage` share can still be on `/mnt` for section 16's copy,
+so landfill's `backups` share goes on its own mount point here,
+`/run/landfill` (gone at the next reboot).
+
+1. **junkyard:** The mount point:
    ```
-   ansible-playbook playbooks/borg.yml --limit techtop,nuc,deck,desk --check --diff
+   sudo mkdir -p /run/landfill
    ```
-4. For each host: 15.3 steps 12 to 15 (deck's key file is
-   `deck-borg.key`, and so on).
-5. **junkyard:** Unmount landfill:
+2. **junkyard:** Mount landfill's `backups` share, read-only. It asks for
+   the NAS account's password:
    ```
-   sudo umount /mnt
+   sudo mount -t cifs -o ro,vers=3,username=<NAS account> //<landfill IP>/backups /run/landfill
    ```
-6. The next morning: 15.3 steps 19 and 20 for each host.
+3. For each of nuc, deck and desk: 15.3 step 1, then steps 3 to 8, with
+   the host's name in place of `pi4` and `/run/landfill` in place of
+   `/mnt`.
+4. **desk:** Dry run of the switch. Expect the changes listed in 15.3
+   step 9, for each host:
+   ```
+   ansible-playbook playbooks/borg.yml --limit nuc,deck,desk --check --diff
+   ```
+5. **desk:** The real run:
+   ```
+   ansible-playbook playbooks/borg.yml --limit nuc,deck,desk
+   ```
+6. **desk:** Run it again. Expect `changed=0`:
+   ```
+   ansible-playbook playbooks/borg.yml --limit nuc,deck,desk
+   ```
+7. For each host: 15.3 steps 12 to 17, with the host's name in place of
+   `pi4` (key file `<host>-borg.key`). In step 16, try pi4's repo path in
+   place of techtop's.
+8. **junkyard:** Unmount landfill's `backups` share:
+   ```
+   sudo umount /run/landfill
+   ```
+9. The next morning: 15.3 steps 19 and 20 for each host.
+
+### 15.5 Move techtop
+
+After section 16's bulk copy from landfill has finished: both copies would
+read from landfill's disks at once. The same steps as 15.4, for techtop
+alone:
+
+1. **desk:** In `ansible/playbooks/borg.yml`, add `techtop` to
+   `borg_junkyard_hosts` (nvim), and commit it.
+2. **junkyard:** 15.4 steps 1 and 2.
+3. **techtop:** 15.3 step 1, then steps 3 to 8 on junkyard, with `techtop`
+   in place of `pi4` and `/run/landfill` in place of `/mnt`.
+4. **desk:** 15.4 steps 4 to 6, with `--limit techtop`.
+5. **techtop:** 15.3 steps 12 to 17, with `techtop` in place of `pi4`. In
+   step 16, try pi4's repo path in place of techtop's. Containers stopped
+   by hand stay stopped: the script restarts only the ones it stopped.
+6. **junkyard:** 15.4 step 8.
+7. The next morning: 15.3 steps 19 and 20 for techtop.
 
 **Done when:** every host's nightly backup and Thursday check run against
 junkyard without an alert, and each `backups/<host>` has its daily
