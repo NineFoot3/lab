@@ -38,10 +38,12 @@ reboots.
 - 15, the Borg target: 15.1 to 15.3 done (pi4 moved 2026-12-11, its
   first nightly backup to junkyard 12-12). 15.4 (the other four) is next,
   after section 16's bulk copy.
+- 16, moving data from landfill: 16.1 (NFS mounts on the hosts) and 16.3
+  written; 16.2, the bulk copy, running since 2026-12-11. 16.4 not
+  written yet.
 
 Not written yet: each gets its steps when it's next.
 
-- 16, moving data from landfill.
 - Later: Samba for the macbook; [backing up junkyard itself](design.md#backing-up-junkyard-itself).
 
 **Tests not run yet**
@@ -1998,5 +2000,182 @@ removed with the rest of landfill (section 16).
 
 ## 16. Moving data from landfill
 
-Not written yet. Plan: [design: Moving data from landfill](design.md#moving-data-from-landfill).
+landfill's data moves to junkyard one folder at a time. During the move,
+the hosts mount both NASes: landfill's CIFS shares where they are now,
+junkyard's NFS exports at `/mnt/junk/<dataset>`. A container moves when
+its bind mounts change from `/mnt/storage/...` to `/mnt/junk/...` in its
+host playbook. Why: [design: Moving data from landfill](design.md#moving-data-from-landfill).
 
+| From landfill | To | Used by | Moves |
+|---|---|---|---|
+| `Storage/kiwix/` | `junk/kiwix` | nuc (kiwix-server) | 16.3, with the Podman move |
+| `Storage/qbittorrent/` | `junk/bittorrent` | techtop (qBittorrent, the *arr) | 16.3, with the Podman move |
+| `Storage/media/` (not `tdarr_workshop/`) | `junk/media` | techtop (Plex, the *arr, Tautulli, Audiobookshelf, Pinchflat), deck (Tdarr) | 16.3, with the Podman move, after Tdarr's current job |
+| `Storage/archive_work_through`, `os store`, `software store` | `junk/storage` | nothing yet (macbook over Samba, later) | 16.3 |
+| Syncthing, `emulation`, HA's backups, the host folders | see the dataset list | | 16.4, not written yet |
+
+### 16.1 Deploy the NFS mounts
+
+`shares.yml` adds an fstab line for each dataset whose `nfs:` list names
+the host (`host_vars/junkyard.yml`), mounted at `/mnt/junk/<dataset>`:
+`vers=4.2`, `hard`, `xprtsec=mtls` (section 13's certificates), by name
+(`junkyard.<domain>`), automounted, never unmounted when idle. Its health
+check now knows two servers: each mount is checked only while its own
+server answers, each server that stops answering alerts once ("waiting on
+junkyard"), and only containers that are running get restarted after a
+recovery (a container stopped for the move stays stopped).
+
+| Host | Gets |
+|---|---|
+| techtop | `/mnt/junk/media`, `/mnt/junk/bittorrent` |
+| deck | `/mnt/junk/media` |
+| desk | `/mnt/junk/games` |
+| nuc | `/mnt/junk/kiwix`, `/mnt/junk/syncthing` |
+| pi4 | nothing new; the new scripts only |
+
+Nothing uses the new mounts until a container's bind mounts change, so
+this can go out ahead of the move. One host at a time, outside 04:00 to
+05:59 (the play refuses then, and while Borg runs). desk first: it's here,
+and only has `games`. deck must be docked.
+
+1. **desk:** Dry run:
+   ```
+   ansible-playbook playbooks/shares.yml --limit desk --check --diff
+   ```
+   Expect changes: `fstab nfs4 lines` (`/mnt/junk/games`),
+   `shares-recovery.conf` (`SERVER_ADDR`, `SERVER_PORT`, `MOUNTS`,
+   `MOUNT_SERVER` in place of `NAS_IP`), `shares-common.sh`, both scripts.
+   `Start the NFS automounts` is skipped: its unit only exists after the
+   real run's daemon-reload.
+2. **desk:** The real run:
+   ```
+   ansible-playbook playbooks/shares.yml --limit desk
+   ```
+3. **desk:** Run it again. Expect `changed=0`:
+   ```
+   ansible-playbook playbooks/shares.yml --limit desk
+   ```
+4. **desk:** The fstab line. Expect `junkyard.<domain>:/junk/games
+   /mnt/junk/games nfs4 vers=4.2,hard,xprtsec=mtls,...`:
+   ```
+   grep /mnt/junk /etc/fstab
+   ```
+5. **desk:** Use the mount, which mounts it. Expect the dataset's folders
+   (empty for `games` until 16.4):
+   ```
+   ls -la /mnt/junk/games
+   ```
+6. **desk:** It's NFS 4.2 over TLS. Expect `nfs4`, `vers=4.2`, `hard` and
+   `xprtsec=mtls` in the options:
+   ```
+   findmnt -t nfs4
+   ```
+7. **desk:** A write lands as 1000:1000 (`all_squash`), even from root.
+   Expect `1000 1000` on the file:
+   ```
+   sudo touch /mnt/junk/games/.write-test && ls -ln /mnt/junk/games/.write-test
+   ```
+8. **desk:** Remove it:
+   ```
+   sudo rm /mnt/junk/games/.write-test
+   ```
+9. **desk:** After a minute, the health check is happy. Expect `up`:
+   ```
+   cat /var/lib/shares-recovery/state
+   ```
+10. **desk:** And it logged no problems. Expect no `unreachable`,
+    `recovering` or `FAILED` lines:
+    ```
+    journalctl -u check-shares-health --since -5min --no-pager
+    ```
+
+Then the others, one at a time: nuc, techtop, deck, pi4. For each, steps 1
+to 3 with `--limit <host>`, then on that host steps 4 to 10 with its own
+datasets in place of `games` (pi4: only steps 9 and 10). Don't leave
+`.write-test` files behind: `media` is what Plex scans.
+
+**Done when:** every host's health check state is `up` with the new
+scripts, and each host's `findmnt -t nfs4` shows `xprtsec=mtls` on its
+`/mnt/junk` mounts.
+
+### 16.2 Bulk copy (started 2026-12-11)
+
+The first, long copy, made while landfill's data was still in use. The
+writers were stopped first (techtop: qBittorrent, Sonarr, Radarr,
+Prowlarr, Tautulli, Audiobookshelf, Pinchflat; nuc: kiwix-server); Plex
+kept reading landfill. About 5.4 TB at 50 to 67 MB/s: a day and more.
+Kept here for the record, and because 16.3 repeats it.
+
+1. **junkyard:** Mount landfill's `Storage` share, read-only:
+   ```
+   sudo mount -t cifs -o ro,vers=3,username=<NAS account> //<landfill IP>/Storage /mnt
+   ```
+2. **junkyard:** A tmux session, so the copy survives the SSH session:
+   ```
+   tmux new -s copy
+   ```
+3. **junkyard (in tmux):** The copy, logged. `--chown` and `--chmod` give
+   every file the owner and modes NFS writes would; `-rt` copies no
+   owners, modes or SELinux labels from landfill, so new files take
+   `/junk`'s label. `tdarr_workshop/` is Tdarr's scratch space and doesn't
+   move:
+   ```
+   sudo bash -c 'cd /mnt; o="-rt --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --stats"; rsync $o kiwix/ /junk/kiwix/; rsync $o qbittorrent/ /junk/bittorrent/; rsync $o "archive_work_through" "os store" "software store" /junk/storage/; rsync $o --exclude=/tdarr_workshop/ media/ /junk/media/' 2>&1 | tee ~/landfill-copy.log
+   ```
+4. **junkyard:** When the prompt is back, no errors. Expect no output:
+   ```
+   grep -n 'rsync error' ~/landfill-copy.log
+   ```
+
+**Not with `systemd-run`:** a copy started that way runs as SELinux's
+`rsync_t`, which may not read CIFS files (`cifs_t`), and fails with code
+23, "Permission denied". The boolean `rsync_use_cifs` would allow it; it's
+left off, since a copy from a login shell (`unconfined_t`) works and
+nothing else on junkyard needs it.
+
+### 16.3 Catch-up and switch
+
+For each row in 16's table, in one sitting: the folder's writers stay
+stopped, a catch-up pass copies what changed since 16.2 and deletes what
+was deleted, then its containers move to `/mnt/junk/...`. kiwix,
+bittorrent and media switch with the Podman move, whose steps change the
+containers' bind mounts. `storage` has no containers and moves at any
+time.
+
+Before media: Tdarr's current job has finished and its nodes are paused
+in its web UI, so no new job starts; and Plex is stopped. Before
+bittorrent: in qBittorrent's web UI, Settings → Advanced → Disk IO type
+**POSIX-compliant** (its default memory-maps files, which does badly on a
+network share).
+
+1. **junkyard:** Mount landfill's `Storage` share, if it isn't on `/mnt`
+   still (16.2 step 1).
+2. **junkyard:** tmux (16.2 step 2), or `tmux attach -t copy`.
+3. **junkyard (in tmux):** Dry run of the catch-up for one folder, here
+   media. `--delete` makes junkyard match landfill: check the list before
+   anything is deleted. Expect a short list (files changed since 16.2;
+   `deleting` only for files really gone from landfill):
+   ```
+   sudo rsync -rt --delete --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --exclude=/tdarr_workshop/ --dry-run --itemize-changes /mnt/media/ /junk/media/
+   ```
+   For the others: `/mnt/kiwix/ /junk/kiwix/`, `/mnt/qbittorrent/
+   /junk/bittorrent/` (without the `tdarr_workshop` exclude), and for
+   storage each of the three folders into `/junk/storage/` (no trailing
+   `/` on the source, as in 16.2).
+4. **junkyard (in tmux):** The same without `--dry-run --itemize-changes`,
+   with `--stats`.
+5. **junkyard:** Unmount landfill when the last folder is done:
+   ```
+   sudo umount /mnt
+   ```
+
+The containers' switch (bind mounts to `/mnt/junk/...`, then start) is in
+the Podman move's steps. Once a folder has switched, its copy on landfill
+is left as it is, read-only in practice, until landfill is retired.
+
+### 16.4 The rest
+
+Not written yet: Syncthing's folders to `junk/syncthing` (nuc), the
+`emulation` folder to `junk/games` (desk), Home Assistant's backups to
+`junk/homeassistant`, and the host folders to each host's `/srv` (pi4's
+`certs/`, techtop's `audiobookshelf_metadata/`, deck's Tdarr `flows/`).

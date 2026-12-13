@@ -5,13 +5,13 @@
 
 # /usr/local/bin/mount-shares.sh
 # Source: lab repo, ansible/files/shares/mount-shares.sh (playbooks/shares.yml)
-# Boot-time: wait for the NAS, then bring up the CIFS shares.
+# Boot-time: wait for the servers, then bring up the shares.
 # Ordered Before=borg-backup.service so backups never run against
 # an unmounted path.
 
 . /usr/local/lib/shares-common.sh
 
-MAX_WAIT=300   # seconds to wait for the NAS before giving up
+MAX_WAIT=300   # seconds to wait for the servers before giving up
 INTERVAL=10
 
 if ! docked; then
@@ -19,24 +19,35 @@ if ! docked; then
     exit 0
 fi
 
+# Wait for every server the mounts use, up to MAX_WAIT.
+servers=$(servers_of "${MOUNTS[@]}")
 waited=0
-until nas_up; do
-    if [ "$waited" -ge "$MAX_WAIT" ]; then
-        log "NAS unreachable after ${MAX_WAIT}s; giving up"
-        notify "$HOSTNAME shares unavailable" \
-               "NAS did not come up within ${MAX_WAIT}s at boot. Shares not mounted." \
-               0 "hourglass"
-        write_state "down"
-        exit 0
-    fi
+while :; do
+    missing=()
+    for s in $servers; do
+        unset 'SERVER_UP_CACHE[$s]'
+        server_up "$s" || missing+=("$s")
+    done
+    [ ${#missing[@]} -eq 0 ] && break
+    [ "$waited" -ge "$MAX_WAIT" ] && break
     sleep "$INTERVAL"
     waited=$((waited + INTERVAL))
 done
 
-log "NAS reachable after ${waited}s"
+if [ ${#missing[@]} -gt 0 ]; then
+    log "not answering after ${waited}s: ${missing[*]}"
+    notify "$HOSTNAME shares unavailable" \
+           "${missing[*]} did not come up within ${MAX_WAIT}s at boot. Its shares are not mounted." \
+           0 "hourglass"
+else
+    log "servers reachable after ${waited}s"
+fi
 
+# Mount what the reachable servers hold; check-shares-health.sh picks up
+# the rest when their server answers.
 failed=0
 for mp in "${MOUNTS[@]}"; do
+    server_up "$(server_of "$mp")" || continue
     if mount_ok "$mp"; then
         continue
     fi
@@ -48,14 +59,19 @@ for mp in "${MOUNTS[@]}"; do
     fi
 done
 
+write_mount_stamps
+
 if [ "$failed" -eq 1 ]; then
     notify "$HOSTNAME shares failed at boot" \
-           "NAS is reachable but one or more shares would not mount." \
+           "The server is reachable but one or more shares would not mount." \
            1 "rotating_light"
-    write_state "down"
+    write_state "down${missing[*]:+ ${missing[*]}}"
     exit 1
 fi
 
-write_mount_stamps
-write_state "up"
+if [ ${#missing[@]} -gt 0 ]; then
+    write_state "waiting ${missing[*]}"
+else
+    write_state "up"
+fi
 exit 0

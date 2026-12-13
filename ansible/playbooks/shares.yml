@@ -1,4 +1,5 @@
-# Shares: CIFS mounts (fstab), SMB credentials, recovery scripts, units, Pushover alerts.
+# Shares: landfill's CIFS mounts and junkyard's NFS mounts (fstab), SMB credentials,
+# recovery scripts, units, Pushover alerts.
 #
 # Adopt one host at a time:
 #   labup shares --limit nuc --check --diff -K
@@ -6,8 +7,17 @@
 # Hosts without an entry in shares_hosts are skipped.
 # Run pushover.yml first: the play stops if the shares token is not in /etc/pushover.conf.
 #
-# fstab: only the three cifs lines are managed. Everything else in the file is left alone.
-# The play never remounts anything. A changed fstab line only gets a daemon-reload.
+# fstab: only the three cifs lines and the /mnt/junk/<dataset> nfs4 lines are managed.
+# Everything else in the file is left alone. The play never remounts anything: a changed
+# line only gets a daemon-reload. A new nfs4 line's automount is started, which mounts
+# nothing until the path is first used.
+#
+# NFS (junkyard runbook section 16): a host gets /mnt/junk/<dataset> for each dataset
+# whose nfs: list in host_vars/junkyard.yml names it. Mounted by name, over TLS with
+# the host's certificate (nfs-tls.yml first), hard (programs wait out a junkyard
+# restart), no idle unmount (a replaced mount means restarting containers).
+# A line whose dataset no longer lists the host is removed; it unmounts at the next
+# reboot.
 # Changing a creds path: place the new file first, then change the fstab lines.
 # backup: true keeps the old copy of the credentials file (contains the old password) and of
 # /etc/fstab next to the original. Delete those backups after verifying.
@@ -19,11 +29,30 @@
 #     only for a host whose fstab option order differs from the default
 #   restart_note, ethernet_note: comment text for /etc/shares-recovery.conf
 
-- name: Shares (CIFS mounts, recovery scripts, units, Pushover alerts)
+- name: Shares (CIFS and NFS mounts, recovery scripts, units, Pushover alerts)
   hosts: borg_hosts
   become: true
   vars:
     shares_nas_ip: "{{ private_ips.landfill }}"
+    shares_junkyard: "{{ hostvars['junkyard'] }}"
+    # Datasets exported to this host (junkyard_datasets' nfs: lists).
+    shares_nfs_datasets: >-
+      {{ shares_junkyard.junkyard_datasets | selectattr('nfs', 'defined')
+         | selectattr('nfs', 'contains', inventory_hostname) | map(attribute='name') | list }}
+    shares_nfs_opts: "vers=4.2,hard,xprtsec=mtls,_netdev,nofail,x-systemd.automount,x-systemd.mount-timeout=30"
+    shares_cifs_mounts:
+      - key: backups
+        mp: /mnt/backups
+        src: "//{{ shares_nas_ip }}/{{ shares_hosts[inventory_hostname].backups_share }}"
+        opts: "{{ shares_cifs_opts }},{{ shares_systemd_opts }}"
+      - key: backups_all
+        mp: /mnt/backups_all
+        src: "//{{ shares_nas_ip }}/backups"
+        opts: "{{ shares_cifs_opts }},{{ shares_systemd_opts }}"
+      - key: storage
+        mp: /mnt/storage
+        src: "//{{ shares_nas_ip }}/Storage"
+        opts: "{{ shares_cifs_opts }},cache=none,{{ shares_systemd_opts }}"
     shares_creds_path: "{{ shares_hosts[inventory_hostname].creds_path | default('/srv/.smbcreds') }}"
     shares_creds_owner: "{{ shares_hosts[inventory_hostname].creds_owner | default('root') }}"
     shares_cifs_opts: "credentials={{ shares_creds_path }},uid=1000,gid=1000,vers=3,iocharset=utf8,nobrl,noserverino,nofail,soft,retrans=2"
@@ -142,25 +171,61 @@
         regexp: '^\S+\s+{{ item.mp }}\s+cifs\s'
         line: "{{ item.src }} {{ item.mp }} cifs {{ (shares_hosts[inventory_hostname].fstab_opts | default({})).get(item.key, item.opts) }} 0 0"
         backup: true
-      loop:
-        - key: backups
-          mp: /mnt/backups
-          src: "//{{ shares_nas_ip }}/{{ shares_hosts[inventory_hostname].backups_share }}"
-          opts: "{{ shares_cifs_opts }},{{ shares_systemd_opts }}"
-        - key: backups_all
-          mp: /mnt/backups_all
-          src: "//{{ shares_nas_ip }}/backups"
-          opts: "{{ shares_cifs_opts }},{{ shares_systemd_opts }}"
-        - key: storage
-          mp: /mnt/storage
-          src: "//{{ shares_nas_ip }}/Storage"
-          opts: "{{ shares_cifs_opts }},cache=none,{{ shares_systemd_opts }}"
+      loop: "{{ shares_cifs_mounts }}"
       loop_control:
         label: "{{ item.mp }}"
       register: shares_fstab
 
+    # ---------- NFS client and fstab nfs4 lines (junkyard) ----------
+    - name: NFS client (Debian, Fedora)
+      ansible.builtin.package:
+        name: "{{ 'nfs-common' if ansible_facts['os_family'] == 'Debian' else 'nfs-utils' }}"
+        state: present
+      when:
+        - shares_nfs_datasets | length > 0
+        - ansible_facts['os_family'] != 'Archlinux'
+
+    - name: Look for the NFS mount helper
+      ansible.builtin.stat:
+        path: /usr/sbin/mount.nfs4
+      register: shares_mount_nfs
+      when: shares_nfs_datasets | length > 0
+
+    - name: Refuse to continue without the NFS mount helper
+      ansible.builtin.assert:
+        that: shares_mount_nfs.stat.exists
+        fail_msg: "mount.nfs4 is missing on {{ inventory_hostname }}. On deck: sudo pacman -S nfs-utils"
+      when: shares_nfs_datasets | length > 0
+
+    - name: fstab nfs4 lines
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^\S+\s+/mnt/junk/{{ item }}\s+nfs4\s'
+        line: "junkyard.{{ private_domain }}:/{{ shares_junkyard.junkyard_pool }}/{{ item }} /mnt/junk/{{ item }} nfs4 {{ shares_nfs_opts }} 0 0"
+        backup: true
+      loop: "{{ shares_nfs_datasets }}"
+      register: shares_fstab_nfs
+
+    - name: Read fstab
+      ansible.builtin.slurp:
+        path: /etc/fstab
+      register: shares_fstab_now
+
+    - name: Remove nfs4 lines for datasets no longer exported to this host
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^\S+\s+{{ item | regex_escape }}\s+nfs4\s'
+        state: absent
+        backup: true
+      loop: >-
+        {{ (shares_fstab_now.content | b64decode).splitlines()
+           | select('match', '^\S+\s+/mnt/junk/\S+\s+nfs4\s')
+           | map('split') | map(attribute=1) | list
+           | difference(shares_nfs_datasets | map('regex_replace', '^', '/mnt/junk/') | list) }}
+      register: shares_fstab_gone
+
     # ---------- Per-host settings ----------
-    # Before the scripts: the new shares-common.sh needs NAS_IP from here.
+    # Before the scripts: the new shares-common.sh needs the servers and mounts from here.
     - name: shares-recovery.conf
       ansible.builtin.copy:
         dest: /etc/shares-recovery.conf
@@ -169,11 +234,24 @@
         mode: "0644"
         content: |
           # /etc/shares-recovery.conf
-          # Per-machine settings for shares-common.sh. NAS_IP is required; everything
-          # else is optional and falls back to the default in shares-common.sh.
+          # Per-machine settings for shares-common.sh. The servers and mounts are
+          # required; everything else falls back to the default in shares-common.sh.
 
-          # NAS address (private_ips.landfill in lab-private).
-          NAS_IP={{ shares_nas_ip }}
+          # Servers, probed before their mounts are touched: address
+          # (private_ips in lab-private) and port (SMB 445, NFS 2049).
+          declare -A SERVER_ADDR=([landfill]={{ shares_nas_ip }} [junkyard]={{ private_ips.junkyard }})
+          declare -A SERVER_PORT=([landfill]=445 [junkyard]=2049)
+
+          # Mounts to watch, and the server each is on.
+          MOUNTS=({{ (shares_cifs_mounts | map(attribute='mp') | list + shares_nfs_datasets | map('regex_replace', '^', '/mnt/junk/') | list) | join(' ') }})
+          declare -A MOUNT_SERVER=(
+          {% for m in shares_cifs_mounts %}
+              [{{ m.mp }}]=landfill
+          {% endfor %}
+          {% for d in shares_nfs_datasets %}
+              [/mnt/junk/{{ d }}]=junkyard
+          {% endfor %}
+          )
 
           # Containers to restart after a share recovers, in dependency order.
           # Docker resolves bind-mount sources at container start, so a container
@@ -257,7 +335,17 @@
     - name: Reload systemd
       ansible.builtin.systemd:
         daemon_reload: true
-      when: shares_fstab.changed or shares_units.changed
+      when: shares_fstab.changed or shares_fstab_nfs.changed or shares_fstab_gone.changed or shares_units.changed
+
+    # Arms the path; the first use mounts it. Skipped in a dry run that adds the
+    # line, since the unit only exists after the daemon-reload. Unit names are
+    # the path with / as -: dataset names have no - (systemd would escape it).
+    - name: Start the NFS automounts
+      ansible.builtin.systemd:
+        name: "mnt-junk-{{ item }}.automount"
+        state: started
+      loop: "{{ shares_nfs_datasets }}"
+      when: not (ansible_check_mode and shares_fstab_nfs.changed)
 
     - name: Enable mount-shares.service (not started here, it runs at boot)
       ansible.builtin.systemd:

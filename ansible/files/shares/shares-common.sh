@@ -5,13 +5,16 @@
 
 # /usr/local/lib/shares-common.sh
 # Source: lab repo, ansible/files/shares/shares-common.sh (playbooks/shares.yml)
-# Shared functions for CIFS share mounting and recovery.
+# Shared functions for share mounting and recovery: landfill's CIFS shares
+# and junkyard's NFS exports, each mount checked against its own server.
 # Sourced by mount-shares.sh and check-shares-health.sh.
 # Per-machine settings live in /etc/shares-recovery.conf
 
-MOUNTS=(/mnt/storage /mnt/backups /mnt/backups_all)
-NAS_IP=""          # set in /etc/shares-recovery.conf (shares.yml)
-NAS_PORT=445
+# Set in /etc/shares-recovery.conf (shares.yml):
+MOUNTS=()                  # every mount point to watch
+declare -A MOUNT_SERVER=() # mount point -> server name
+declare -A SERVER_ADDR=()  # server name -> address
+declare -A SERVER_PORT=()  # server name -> port (445 SMB, 2049 NFS)
 STATE_FILE=/var/lib/shares-recovery/state
 PUSHOVER="/usr/local/bin/pushover"
 PROBE_TIMEOUT=10
@@ -34,19 +37,50 @@ docked() {
     nmcli -t -f TYPE,STATE device 2>/dev/null | grep -q 'ethernet:connected'
 }
 
-# True when the NAS answers on the network. Gates all mount attempts.
-nas_up() {
-    [ -n "$NAS_IP" ] || { log "NAS_IP not set in /etc/shares-recovery.conf"; return 1; }
-    ping -c1 -W2 "$NAS_IP" >/dev/null 2>&1 || return 1
-    timeout 5 bash -c "</dev/tcp/${NAS_IP}/${NAS_PORT}" >/dev/null 2>&1
+# True when a server answers on the network. Gates every probe of its
+# mounts: junkyard's are hard NFS mounts, and touching one while junkyard
+# is away would wait until it's back.
+declare -A SERVER_UP_CACHE=()
+server_up() {
+    local s="$1" addr port
+    if [ -z "${SERVER_UP_CACHE[$s]:-}" ]; then
+        addr="${SERVER_ADDR[$s]:-}"
+        port="${SERVER_PORT[$s]:-}"
+        SERVER_UP_CACHE[$s]=1
+        if [ -z "$addr" ] || [ -z "$port" ]; then
+            log "server $s has no address or port in /etc/shares-recovery.conf"
+        elif ping -c1 -W2 "$addr" >/dev/null 2>&1 && \
+             timeout 5 bash -c "</dev/tcp/${addr}/${port}" >/dev/null 2>&1; then
+            SERVER_UP_CACHE[$s]=0
+        fi
+    fi
+    return "${SERVER_UP_CACHE[$s]}"
+}
+
+# The server a mount is on.
+server_of() {
+    echo "${MOUNT_SERVER[$1]:-}"
+}
+
+# The servers of the given mount points, each once, space-separated.
+servers_of() {
+    local mp s seen=" "
+    for mp in "$@"; do
+        s=$(server_of "$mp")
+        [[ "$seen" == *" $s "* ]] || seen+="$s "
+    done
+    seen="${seen# }"
+    echo "${seen% }"
 }
 
 # True when the mount is present AND actually readable.
 # mountpoint -q is not enough: a dead CIFS session still passes it.
+# KILL, not the default TERM: a process waiting on a hard NFS mount only
+# answers KILL. Callers check server_up first, so this rarely matters.
 mount_ok() {
     local mp="$1"
     mountpoint -q "$mp" || return 1
-    timeout "$PROBE_TIMEOUT" ls -A "$mp" >/dev/null 2>&1
+    timeout -s KILL "$PROBE_TIMEOUT" ls -A "$mp" >/dev/null 2>&1
 }
 
 unit_for() {
@@ -63,9 +97,9 @@ recover_mount() {
     systemctl stop "$munit" >/dev/null 2>&1
 
     # Only force-unmount if systemd could not clear it. On an automount
-    # path a bare umount strips the autofs trigger, not the dead CIFS
-    # mount, so check for a real cifs entry first.
-    if awk -v mp="$mp" '$5==mp && / - cifs /{f=1} END{exit !f}' /proc/self/mountinfo; then
+    # path a bare umount strips the autofs trigger, not the dead network
+    # mount, so check for a real cifs or nfs entry first.
+    if awk -v mp="$mp" '$5==mp && / - (cifs|nfs4?) /{f=1} END{exit !f}' /proc/self/mountinfo; then
         umount -f -l "$mp" >/dev/null 2>&1
     fi
 
@@ -74,7 +108,7 @@ recover_mount() {
     if systemctl list-unit-files "$aunit" >/dev/null 2>&1 && \
        systemctl cat "$aunit" >/dev/null 2>&1; then
         systemctl start "$aunit" >/dev/null 2>&1
-        timeout "$PROBE_TIMEOUT" ls -A "$mp" >/dev/null 2>&1
+        timeout -s KILL "$PROBE_TIMEOUT" ls -A "$mp" >/dev/null 2>&1
     else
         systemctl start "$munit" >/dev/null 2>&1
     fi
@@ -82,12 +116,14 @@ recover_mount() {
     mount_ok "$mp"
 }
 
+# Restarts only the listed containers that are running: one stopped on
+# purpose (by hand, or for a move) stays stopped.
 restart_containers() {
     [ ${#RESTART_CONTAINERS[@]} -eq 0 ] && return 0
     command -v docker >/dev/null 2>&1 || return 0
     local c
     for c in "${RESTART_CONTAINERS[@]}"; do
-        docker inspect "$c" >/dev/null 2>&1 || continue
+        [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = "true" ] || continue
         log "restarting container: $c"
         docker restart "$c" >/dev/null 2>&1 || log "failed to restart $c"
     done

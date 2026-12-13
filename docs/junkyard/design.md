@@ -326,8 +326,8 @@ on SMB, unchanged; clients mount both during the move, one folder at a time.
   - **Recovery** (force-unmount and remount) is mostly not needed: a `hard` mount stays in place through an outage and carries on when junkyard answers again. It stays as a rare fallback.
   - **Alerts** matter more: with `hard`, programs wait silently instead of erroring, so the Pushover "waiting on NAS" and "recovered" messages are how an outage gets noticed.
   - **The probe must never hang:** test 2049/tcp on junkyard first (as `nas_up` does with 445 today), and touch the mount only with `timeout -s KILL` (a process stuck on a hard mount ignores the plain `timeout` signal).
-  - **Container restarts** after a replaced mount stay. An outage no longer replaces the mount, but automount's idle unmount can; decide `x-systemd.idle-timeout` for hosts whose containers use the share.
-  - **Two servers during the move:** the scripts assume one `NAS_IP` and `NAS_PORT` and a fixed `MOUNTS` list. Each mount gets its own server and port, set in `/etc/shares-recovery.conf` (the access plan already moves `MOUNTS` there).
+  - **Container restarts** after a replaced mount stay. An outage no longer replaces the mount, but automount's idle unmount could, so the NFS lines have no `x-systemd.idle-timeout` (decided 2026-12-11). Only running containers are restarted: one stopped on purpose stays stopped.
+  - **Two servers during the move:** `/etc/shares-recovery.conf` lists the servers (address and port: landfill 445, junkyard 2049) and the server each mount is on. A mount is probed only while its server answers. Each server that stops answering alerts once ("waiting on junkyard"), and once more when it's back while another is still away. Runbook 16.1.
 - firewalld: 2049/tcp only from the hosts with exports. 445/tcp for the macbook, when Samba comes.
 
 ## Alerts and checks
@@ -427,8 +427,21 @@ Decided 2026-12-11 (runbook section 15):
 
 ## Moving data from landfill
 
-- `Storage`: 5.3 TB, about 15 h at gigabit. One folder at a time; clients
-  mount both NASes during the move.
+- `Storage`: 5.3 TB. Expected about 15 h at gigabit; landfill reads at 50
+  to 67 MB/s, so it took over a day. One folder at a time; clients mount
+  both NASes during the move (landfill's CIFS shares where they are,
+  junkyard's exports at `/mnt/junk/<dataset>`).
+- **How:** a bulk copy while landfill is still in use (writers stopped,
+  Plex still reading), then per folder a catch-up pass with `--delete` and
+  the containers' switch. rsync on junkyard, from landfill's share mounted
+  read-only, so nothing on landfill can change by mistake. `--chown=1000:1000
+  --chmod=D0755,F0644` gives the files the owner and modes NFS writes would;
+  no labels are copied, so files take `/junk`'s SELinux label. From a login
+  shell in tmux, not `systemd-run`: that runs rsync as `rsync_t`, which may
+  not read CIFS files; the boolean `rsync_use_cifs` stays off. Runbook
+  section 16.
+- **With the Podman move:** kiwix, bittorrent and media switch when their
+  containers do, so their bind mounts change once.
 - Home Assistant's backups (to `junk/homeassistant` over NFS) and the
   macbook's Finder mounts.
 - Syncthing's folders to `junk/syncthing`, and the `emulation` folder to

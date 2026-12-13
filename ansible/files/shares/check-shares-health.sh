@@ -5,21 +5,32 @@
 
 # /usr/local/bin/check-shares-health.sh
 # Source: lab repo, ansible/files/shares/check-shares-health.sh (playbooks/shares.yml)
-# Timer-driven: probe the shares, recover them if the NAS is up,
+# Timer-driven: probe the shares, recover them if their server is up,
 # restart bound containers whenever a mount instance was replaced.
+#
+# State file: "<status> <servers waiting on>", status up, waiting or down.
+# Each server not answering alerts once, until it answers again.
 
 . /usr/local/lib/shares-common.sh
 
 docked || exit 0
 
 prev_state=$(read_state)
+prev_status="${prev_state%% *}"
+prev_waiting=" ${prev_state#"$prev_status"} "
 
+# A mount whose server doesn't answer isn't touched (see server_up).
+waiting=()
 down=()
 for mp in "${MOUNTS[@]}"; do
-    mount_ok "$mp" || down+=("$mp")
+    if ! server_up "$(server_of "$mp")"; then
+        waiting+=("$mp")
+    elif ! mount_ok "$mp"; then
+        down+=("$mp")
+    fi
 done
 
-if [ ${#down[@]} -eq 0 ]; then
+if [ ${#waiting[@]} -eq 0 ] && [ ${#down[@]} -eq 0 ]; then
     # Healthy now, but was any mount silently replaced since last run?
     replaced=()
     for mp in "${MOUNTS[@]}"; do
@@ -34,7 +45,7 @@ if [ ${#down[@]} -eq 0 ]; then
         notify "$HOSTNAME shares recovered" \
                "Remounted: ${replaced[*]}. Containers restarted." \
                0 "white_check_mark"
-    elif [ "$prev_state" != "up" ]; then
+    elif [ "$prev_status" != "up" ]; then
         restart_containers
         notify "$HOSTNAME shares recovered" \
                "All shares are healthy again." \
@@ -46,38 +57,65 @@ if [ ${#down[@]} -eq 0 ]; then
     exit 0
 fi
 
-if ! nas_up; then
-    if [ "$prev_state" != "waiting" ]; then
-        log "NAS unreachable; waiting"
-        notify "$HOSTNAME waiting on NAS" \
-               "NAS is not answering on the network. Shares will remount automatically when it returns." \
-               -1 "hourglass"
-    fi
-    write_state "waiting"
-    exit 0
+# Mounts whose server answers: recover them.
+failed=()
+recovered=()
+if [ ${#down[@]} -gt 0 ]; then
+    log "server reachable; recovering: ${down[*]}"
+    for mp in "${down[@]}"; do
+        if recover_mount "$mp"; then
+            recovered+=("$mp")
+        else
+            failed+=("$mp")
+        fi
+    done
 fi
 
-log "NAS reachable; recovering: ${down[*]}"
-failed=()
-for mp in "${down[@]}"; do
-    recover_mount "$mp" || failed+=("$mp")
-done
-
-if [ ${#failed[@]} -eq 0 ]; then
+if [ ${#recovered[@]} -gt 0 ]; then
     restart_containers
     notify "$HOSTNAME shares recovered" \
-           "Remounted: ${down[*]}. Containers restarted." \
+           "Remounted: ${recovered[*]}. Containers restarted." \
            0 "white_check_mark"
-    write_mount_stamps
-    write_state "up"
-    exit 0
 fi
 
-if [ "$prev_state" != "down" ]; then
-    notify "$HOSTNAME shares DOWN" \
-           "NAS is reachable but remount failed: ${failed[*]}. Manual intervention needed." \
-           1 "rotating_light"
+# Servers not answering: one alert each.
+now_waiting=""
+if [ ${#waiting[@]} -gt 0 ]; then
+    now_waiting=$(servers_of "${waiting[@]}")
+    for s in $now_waiting; do
+        [[ "$prev_waiting" == *" $s "* ]] && continue
+        log "$s unreachable; waiting"
+        notify "$HOSTNAME waiting on $s" \
+               "$s is not answering on the network. Its shares come back on their own when it returns." \
+               -1 "hourglass"
+    done
 fi
+
+# Servers answering again while another is still away. (When all are back,
+# the healthy branch above says so.)
+for s in $prev_waiting; do
+    [[ " $now_waiting " == *" $s "* ]] && continue
+    log "$s answering again"
+    notify "$HOSTNAME: $s is back" \
+           "$s answers again. Still waiting on: ${now_waiting:-nothing}." \
+           0 "white_check_mark"
+done
+
 write_mount_stamps
-write_state "down"
-exit 1
+
+if [ ${#failed[@]} -gt 0 ]; then
+    if [ "$prev_status" != "down" ]; then
+        notify "$HOSTNAME shares DOWN" \
+               "Server is reachable but remount failed: ${failed[*]}. Manual intervention needed." \
+               1 "rotating_light"
+    fi
+    write_state "down${now_waiting:+ $now_waiting}"
+    exit 1
+fi
+
+if [ -n "$now_waiting" ]; then
+    write_state "waiting $now_waiting"
+else
+    write_state "up"
+fi
+exit 0
