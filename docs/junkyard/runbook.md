@@ -1867,7 +1867,8 @@ as always for Borg.
 
 landfill's `Storage` share can still be on `/mnt` for section 16's copy,
 so landfill's `backups` share goes on its own mount point here,
-`/run/landfill` (gone at the next reboot).
+`/run/landfill` (gone at the next reboot). `<NAS account>`, `<landfill IP>`
+and `<junkyard IP>` are as in 15.3.
 
 1. **junkyard:** The mount point:
    ```
@@ -1878,31 +1879,113 @@ so landfill's `backups` share goes on its own mount point here,
    ```
    sudo mount -t cifs -o ro,vers=3,username=<NAS account> //<landfill IP>/backups /run/landfill
    ```
-3. For each of nuc, deck, desk and techtop: 15.3 step 1, then steps 3 to
-   8, with the host's name in place of `pi4` and `/run/landfill` in place
-   of `/mnt`.
-4. **desk:** Dry run of the switch. Expect the changes listed in 15.3
-   step 9, for each host:
+
+Steps 3 to 9 once for each of nuc, deck, desk and techtop, with the
+host's name in place of `<host>`. desk's repo is the big one (about 50 GB):
+its copy and its check take roughly 15 minutes each.
+
+3. **`<host>`:** Borg isn't running. Expect `inactive` twice:
    ```
-   ansible-playbook playbooks/borg.yml --limit nuc,deck,desk,techtop --check --diff
+   systemctl is-active borg-backup.service borg-check.service
    ```
-5. **desk:** The real run:
+4. **junkyard:** The host's repo is there. Expect `config`, `data`,
+   `hints.<n>`, `index.<n>`, `integrity.<n>`, `nonce` and `README`, with the
+   last backup's date on `integrity.<n>`. Note the `<n>` (step 15 checks it
+   went up):
    ```
-   ansible-playbook playbooks/borg.yml --limit nuc,deck,desk,techtop
+   ls -l /run/landfill/<host>/borg
    ```
-6. **desk:** Run it again. Expect `changed=0`:
+5. **junkyard:** Copy it. `-rt` copies the files and their times only, not
+   landfill's owners, modes or SELinux labels, which are fixed next:
    ```
-   ansible-playbook playbooks/borg.yml --limit nuc,deck,desk,techtop
+   sudo rsync -rt --info=progress2 /run/landfill/<host>/borg /junk/backups/<host>/
    ```
-7. For each host: 15.3 steps 12 to 17, with the host's name in place of
-   `pi4` (key file `<host>-borg.key`). In step 16, try pi4's repo path in
-   place of techtop's. Containers stopped by hand stay stopped: the
-   script restarts only the ones it stopped.
-8. **junkyard:** Unmount landfill's `backups` share:
+6. **junkyard:** Give it to the host's account:
    ```
-   sudo umount /run/landfill
+   sudo chown -R borg-<host>:borg-<host> /junk/backups/<host>/borg
    ```
-9. The next morning: 15.3 steps 19 and 20 for each host.
+7. **junkyard:** Only that account may read it:
+   ```
+   sudo chmod -R go-rwx /junk/backups/<host>/borg
+   ```
+8. **junkyard:** The SELinux label. New files take the folder's label, so
+   expect no output:
+   ```
+   sudo restorecon -R -v /junk/backups/<host>
+   ```
+9. **junkyard:** The copy matches. Expect no output:
+   ```
+   sudo diff -rq /run/landfill/<host>/borg /junk/backups/<host>/borg
+   ```
+
+Then the switch, for all four at once:
+
+10. **desk:** Dry run. Expect, for each host, the changes listed in 15.3
+    step 9:
+    ```
+    ansible-playbook playbooks/borg.yml --limit nuc,deck,desk,techtop --check --diff
+    ```
+11. **desk:** The real run:
+    ```
+    ansible-playbook playbooks/borg.yml --limit nuc,deck,desk,techtop
+    ```
+12. **desk:** Run it again. Expect `changed=0`:
+    ```
+    ansible-playbook playbooks/borg.yml --limit nuc,deck,desk,techtop
+    ```
+
+Steps 13 to 18 once for each host, `<host>` as before. deck's shell is
+fish: in step 13, `echo $status` in place of `echo $?`.
+
+13. **`<host>`:** The first backup to junkyard, by hand.
+    `LAB_BORG_RELOCATED_OK=yes` lets Borg accept the repo's new place once,
+    and remember it. It stops and restarts the host's labeled containers
+    that are running, like the nightly run. Expect `0` at the end:
+    ```
+    sudo LAB_BORG_RELOCATED_OK=yes /usr/local/bin/borg-backup.sh; echo $?
+    ```
+14. **`<host>`:** The log. Expect a warning that the repo was previously at
+    `/mnt/backups/borg`, the archive's stats, and `Backup complete`:
+    ```
+    journalctl -t borg-backup --since -15min --no-pager
+    ```
+15. **junkyard:** The repo was written. Expect an `integrity.<n>` with a
+    higher `<n>` than step 4's, dated now:
+    ```
+    sudo ls -l /junk/backups/<host>/borg
+    ```
+16. **`<host>`:** Reading it back works: decrypts and lists the last three
+    archives, newest dated today:
+    ```
+    sudo bash -c 'BORG_KEY_FILE=/root/.config/borg/keys/<host>-borg.key BORG_PASSCOMMAND="cat /root/.borg-passphrase" BORG_RSH="ssh -i /root/.ssh/borg-junkyard -o IdentitiesOnly=yes -o UserKnownHostsFile=/root/.ssh/borg-junkyard.known_hosts" borg list --last 3 ssh://borg-<host>@<junkyard IP>/junk/backups/<host>/borg'
+    ```
+17. **`<host>`:** The key reaches nothing else: here, pi4's repo. Expect an
+    error that the path isn't allowed (`PathNotAllowed`), not a repo:
+    ```
+    sudo bash -c 'BORG_RSH="ssh -i /root/.ssh/borg-junkyard -o IdentitiesOnly=yes -o UserKnownHostsFile=/root/.ssh/borg-junkyard.known_hosts" borg info ssh://borg-<host>@<junkyard IP>/junk/backups/pi4/borg'
+    ```
+18. **`<host>`:** And it can't run a command. Expect no file list; the
+    forced `borg serve` ends at once (input is empty):
+    ```
+    sudo ssh -i /root/.ssh/borg-junkyard -o IdentitiesOnly=yes -o UserKnownHostsFile=/root/.ssh/borg-junkyard.known_hosts borg-<host>@<junkyard IP> ls / </dev/null
+    ```
+19. **junkyard:** Unmount landfill's `backups` share:
+    ```
+    sudo umount /run/landfill
+    ```
+
+The next morning, for each host:
+
+20. **`<host>`:** The nightly backup ran on its own. Expect `Backup
+    complete`, and no relocation warning this time:
+    ```
+    journalctl -t borg-backup --since today --no-pager
+    ```
+21. **junkyard:** Last night's snapshot exists (sanoid's daily). Expect a
+    `junk/backups/<host>@autosnap_<date>_daily`:
+    ```
+    zfs list -H -t snapshot -o name junk/backups/<host>
+    ```
 
 **Done when:** every host's nightly backup and Thursday check run against
 junkyard without an alert, and each `backups/<host>` has its daily
