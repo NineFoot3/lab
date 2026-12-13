@@ -1934,8 +1934,7 @@ Then the switch, for all four at once:
     ansible-playbook playbooks/borg.yml --limit nuc,deck,desk,techtop
     ```
 
-Steps 13 to 18 once for each host, `<host>` as before. deck's shell is
-fish: in step 13, `echo $status` in place of `echo $?`.
+Steps 13 to 18 once for each host, `<host>` as before.
 
 13. **`<host>`:** The first backup to junkyard, by hand.
     `LAB_BORG_RELOCATED_OK=yes` lets Borg accept the repo's new place once,
@@ -1944,10 +1943,15 @@ fish: in step 13, `echo $status` in place of `echo $?`.
     ```
     sudo LAB_BORG_RELOCATED_OK=yes /usr/local/bin/borg-backup.sh; echo $?
     ```
-14. **`<host>`:** The log. Expect a warning that the repo was previously at
+    On deck (fish has `$status`, not `$?`):
+    ```
+    sudo LAB_BORG_RELOCATED_OK=yes /usr/local/bin/borg-backup.sh; echo $status
+    ```
+14. **`<host>`:** The log (`sudo`: on nuc and techtop your account can't
+    read the system journal). Expect a warning that the repo was previously at
     `/mnt/backups/borg`, the archive's stats, and `Backup complete`:
     ```
-    journalctl -t borg-backup --since -15min --no-pager
+    sudo journalctl -t borg-backup --since -15min --no-pager
     ```
 15. **junkyard:** The repo was written. Expect an `integrity.<n>` with a
     higher `<n>` than step 4's, dated now:
@@ -1979,7 +1983,7 @@ The next morning, for each host:
 20. **`<host>`:** The nightly backup ran on its own. Expect `Backup
     complete`, and no relocation warning this time:
     ```
-    journalctl -t borg-backup --since today --no-pager
+    sudo journalctl -t borg-backup --since today --no-pager
     ```
 21. **junkyard:** Last night's snapshot exists (sanoid's daily). Expect a
     `junk/backups/<host>@autosnap_<date>_daily`:
