@@ -255,7 +255,7 @@ are set before the copy from landfill. Mountpoints are `/junk/<name>`.
 |---|---|---|---|
 | `junk/media` | `Storage/media/`: movies, TV, anime, YouTube, audiobooks, podcasts. `recordsize=1M` | none | techtop, deck, desk (NFS) |
 | `junk/bittorrent` | `Storage/qbittorrent/` | none | techtop; desk read-only (NFS) |
-| `junk/games` | Emulation: ROMs, the front end's media, saves and save states (from Syncthing's `emulation` folder) | `standard` | desk (NFS) |
+| `junk/emulation` | Everything emulation: the ROM library (`library/`, from `media/games`), the front end's media (`media/`), desk's play set (`desk_roms/`) and its old Syncthing saves (`desk_syncthing_saves/`). Was `junk/games` until 2026-12-14 | `standard` | desk, deck (NFS) |
 | `junk/tdarr` | Tdarr's `/temp` (today `media/tdarr_workshop`), **only if it stays on the NAS** | none | deck (NFS) |
 | `junk/kiwix` | `Storage/kiwix/` | none | nuc; desk read-only (NFS) |
 | `junk/storage` | `archive_work_through`, `os store`, `software store` | `standard` | desk (NFS); macbook over Samba, later |
@@ -274,10 +274,14 @@ Why:
   separate bind mounts, so imports are already copies (no hardlinks across
   mounts): the split changes nothing for them. The paths each container sees
   stay the same.
-- **games on its own:** only desk uses it (the emulation front end), so only
-  desk gets the export. The saves need snapshots, which media doesn't have.
-  ROMs and scraped images rarely change, so the snapshots stay small. The saves
-  leave Syncthing: only desk ever used that folder.
+- **emulation on its own** (renamed from games 2026-12-14): desk and deck run
+  the emulators, so they get the export. desk plays from its own local disk
+  (`data2`, so a game never loads over the network); junkyard holds the
+  copy, which desk's Borg doesn't cover. The saves need snapshots, which
+  media doesn't have; ROMs and scraped images rarely change, so the
+  snapshots stay small. desk's folders keep their own names and layout
+  (`desk_roms/`, `desk_syncthing_saves/`) beside `library/`: nothing is
+  merged.
 - **homeassistant on the `backups` template:** it holds nightly tarballs, not
   live data. Under `backups/` (renamed 2026-12-14), so every backup lives
   there. It's its own ZFS filesystem, and an NFS export never reaches past
@@ -311,7 +315,7 @@ sanoid is to ZFS what Snapper's timeline is to btrfs.
 
 | Template | Hourly | Daily | Weekly | Monthly | For |
 |---|---|---|---|---|---|
-| `standard` | 24 | 7 | 4 | 0 | storage, syncthing, games (the same counts as desk's `/home` in Snapper) |
+| `standard` | 24 | 7 | 4 | 0 | storage, syncthing, emulation (the same counts as desk's `/home` in Snapper) |
 | `backups` | 0 | 7 | 4 | 0 | Borg repos and HA's backup tarballs (they change once a night) |
 | none | | | | | media, bittorrent, tdarr, kiwix (see the dataset list) |
 
@@ -345,7 +349,7 @@ on SMB, unchanged; clients mount both during the move, one folder at a time.
   - deck is exported to its wired address only. Over Wi-Fi or WireGuard it gets nothing, which is fine: Tdarr runs docked.
 - **What stops another machine pretending to be a client, with exports alone: only its IP address.** (NFS over TLS, below, closes this for every client but HA.) With `sec=sys` there's no login or key. junkyard checks the address a request comes from and believes the uid the client sends; `all_squash` makes that uid not matter. Anything on the LAN that takes a client's address (unplug techtop, set another machine to techtop's static IP, plug it in) gets that client's shares, read and write, as 1000. Host names play no part: the exports list addresses.
   - What it can't do: reach a share its address isn't listed for, write as root, see anything outside the exported datasets, or touch `backups/` (Borg goes over SSH, with keys).
-  - What limits the damage: snapshots on games, syncthing and homeassistant (a fake client can't delete them). media and bittorrent have none, so whatever is deleted there is gone until it's downloaded again.
+  - What limits the damage: snapshots on emulation, syncthing and homeassistant (a fake client can't delete them). media and bittorrent have none, so whatever is deleted there is gone until it's downloaded again.
   - Taking an address needs a cable into the switch or a device on the Wi-Fi. Inside the house, that's the same trust SMB to landfill has today: every host's SMB password sits in a root-only file on that host.
   - **Decided 2026-12-09:** NFS over TLS with client certificates for every client but HA, set up before any data moves (runbook section 13, below). HA stays IP-only; that limit is accepted (it only holds HA's backup tarballs, with snapshots).
   - The options that were weighed: **NFS over TLS with client certificates** (`xprtsec=mtls`, RHEL 10's `tlshd`), where each host proves itself with a key; **Kerberos** (`sec=krb5p`), the classic answer, which needs a KDC; or 802.1X on the switch ports. HAOS can do none of these, so HA's export would stay as it is.
@@ -517,8 +521,8 @@ folders with no purpose.
   qBittorrent, Sonarr and Radarr mount both.
 - Home Assistant's backups (to `junk/backups/homeassistant` over NFS) and the
   macbook's Finder mounts.
-- Syncthing's folders to `junk/syncthing`, and the `emulation` folder to
-  `junk/games`.
+- The emulation folders to `junk/emulation` (`junk/syncthing` stays empty:
+  decided 2026-12-14).
 - `junk/tdarr`: Tdarr's `/temp` may move to local storage instead (lab to-do:
   look at how the flows use it first). Not created until that's settled.
 

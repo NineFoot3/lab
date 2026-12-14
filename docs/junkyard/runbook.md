@@ -1058,22 +1058,22 @@ The play refuses to run from 04:00 to 05:59.
    ls -ldZ /junk /junk/* /junk/backups/*
    ```
 3. **junkyard:** A folder really is the dataset, not the root disk. Expect
-   `junk/games` in the `Filesystem` column:
+   `junk/emulation` in the `Filesystem` column:
    ```
-   df -h /junk/games
+   df -h /junk/emulation
    ```
 4. **junkyard:** Write a test file as yourself (no `sudo`):
    ```
-   touch /junk/games/write-test
+   touch /junk/emulation/write-test
    ```
 5. **junkyard:** Check its owner and label. Expect `richard richard` and
    `public_content_rw_t` (a new file takes the folder's label):
    ```
-   ls -lZ /junk/games/write-test
+   ls -lZ /junk/emulation/write-test
    ```
 6. **junkyard:** Remove it:
    ```
-   rm /junk/games/write-test
+   rm /junk/emulation/write-test
    ```
 
 ### 10.3 Reboot test
@@ -1105,7 +1105,7 @@ owners from 10.2.
 sanoid takes and prunes the snapshots, installed and configured by the play
 (role `junkyard_sanoid`). Which dataset gets which template,
 and why: [design: Snapshots](design.md#snapshots). In short: `standard`
-(24 hourly, 7 daily, 4 weekly) on games, storage and syncthing; `backups`
+(24 hourly, 7 daily, 4 weekly) on emulation (then games), storage and syncthing; `backups`
 (7 daily, 4 weekly) on the six under `backups/` (the five Borg repos and
 homeassistant, which was `junk/homeassistant` until 2026-12-14); none on
 the rest.
@@ -1147,7 +1147,7 @@ The play refuses to run from 04:00 to 05:59.
    journalctl -u sanoid.service -b --no-pager
    ```
 4. **junkyard:** The snapshots. Expect `_hourly`, `_daily` and `_weekly` on
-   games, storage and syncthing; `_daily` and `_weekly` on homeassistant
+   games (now emulation), storage and syncthing; `_daily` and `_weekly` on homeassistant
    (then `junk/homeassistant`) and each `backups/<host>`; none on media, bittorrent, kiwix or `backups`
    itself. `USED` is `0B`: nothing has changed since they were taken. Names
    are in UTC, `CREATION` in local time:
@@ -1227,7 +1227,7 @@ built this way, and what it does and doesn't protect against:
 |---|---|
 | `junk/media` | techtop, deck |
 | `junk/bittorrent` | techtop |
-| `junk/games` | desk |
+| `junk/emulation` | desk |
 | `junk/kiwix` | nuc |
 | `junk/syncthing` | nuc |
 | `junk/backups/homeassistant` | HA |
@@ -1281,16 +1281,16 @@ The play refuses to run from 04:00 to 05:59.
 
 ### 12.3 Test from desk
 
-desk is on `junk/games`'s list and not on `junk/media`'s. desk already has
+desk is on `junk/emulation`'s list and not on `junk/media`'s. desk already has
 `nfs-utils` (the client tools).
 
 1. **desk:** Make a temporary mount point:
    ```
    sudo mkdir /mnt/junk-test
    ```
-2. **desk:** Mount `junk/games`:
+2. **desk:** Mount `junk/emulation`:
    ```
-   sudo mount -t nfs4 <junkyard-ip>:/junk/games /mnt/junk-test
+   sudo mount -t nfs4 <junkyard-ip>:/junk/emulation /mnt/junk-test
    ```
 3. **desk:** Check the mount. Expect `nfs4` and `vers=4.2`, `sec=sys` in the
    options:
@@ -1308,7 +1308,7 @@ desk is on `junk/games`'s list and not on `junk/media`'s. desk already has
 6. **junkyard:** Both belong to 1000, root's too (`all_squash`). Expect
    `1000 1000` on both lines:
    ```
-   ls -ln /junk/games/
+   ls -ln /junk/emulation/
    ```
 7. **desk:** Remove the test files:
    ```
@@ -1328,7 +1328,7 @@ desk is on `junk/games`'s list and not on `junk/media`'s. desk already has
     sudo rmdir /mnt/junk-test
     ```
 
-**Done when:** 12.2 matches, desk could write to `junk/games` with every file
+**Done when:** 12.2 matches, desk could write to `junk/emulation` with every file
 landing as 1000, and `junk/media` refused desk.
 
 ## 13. NFS over TLS
@@ -1434,9 +1434,9 @@ The plays refuse to run from 04:00 to 05:59.
    ```
    sudo mkdir /mnt/junk-test
    ```
-2. **desk:** Mount `junk/games` over TLS with desk's certificate:
+2. **desk:** Mount `junk/emulation` over TLS with desk's certificate:
    ```
-   sudo mount -t nfs4 -o xprtsec=mtls junkyard.<domain>:/junk/games /mnt/junk-test
+   sudo mount -t nfs4 -o xprtsec=mtls junkyard.<domain>:/junk/emulation /mnt/junk-test
    ```
 3. **desk:** Check the mount. Expect `xprtsec=mtls` in the options:
    ```
@@ -1448,7 +1448,7 @@ The plays refuse to run from 04:00 to 05:59.
    ```
 5. **junkyard:** Expect `tls-test` owned by `1000 1000`:
    ```
-   ls -ln /junk/games/
+   ls -ln /junk/emulation/
    ```
 6. **desk:** Remove it:
    ```
@@ -1462,13 +1462,13 @@ The plays refuse to run from 04:00 to 05:59.
    Expect it to **fail** with `mount.nfs4: Operation not permitted`. If it
    mounts, **stop**, unmount, and check 13.3 step 5:
    ```
-   sudo mount -t nfs4 junkyard.<domain>:/junk/games /mnt/junk-test
+   sudo mount -t nfs4 junkyard.<domain>:/junk/emulation /mnt/junk-test
    ```
 9. **desk:** Mount with TLS but no client certificate (`xprtsec=tls`: the
    client checks junkyard, but doesn't prove itself). Expect the same
    `Operation not permitted`:
    ```
-   sudo mount -t nfs4 -o xprtsec=tls junkyard.<domain>:/junk/games /mnt/junk-test
+   sudo mount -t nfs4 -o xprtsec=tls junkyard.<domain>:/junk/emulation /mnt/junk-test
    ```
 10. **desk:** Remove the mount point:
     ```
@@ -2102,8 +2102,8 @@ recovery (a container stopped for the move stays stopped).
 | Host | Gets |
 |---|---|
 | techtop | `/mnt/junk/media`, `/mnt/junk/bittorrent` |
-| deck | `/mnt/junk/media` |
-| desk | `/mnt/junk/games`, `media`, `storage`, `syncthing`; `bittorrent` and `kiwix` read-only |
+| deck | `/mnt/junk/media`; `/mnt/junk/emulation` from 16.4 |
+| desk | `/mnt/junk/emulation` (`games` until 16.4), `media`, `storage`, `syncthing`; `bittorrent` and `kiwix` read-only |
 | nuc | `/mnt/junk/kiwix`, `/mnt/junk/syncthing` |
 | pi4 | nothing new; the new scripts only |
 
@@ -2152,14 +2152,14 @@ here, and no container uses its mounts. deck must be docked.
    ansible-playbook playbooks/shares.yml --limit desk
    ```
 7. **desk:** The fstab lines. Expect one per dataset, each like
-   `junkyard.<domain>:/junk/games /mnt/junk/games nfs4 vers=4.2,hard,xprtsec=mtls,...`:
+   `junkyard.<domain>:/junk/emulation /mnt/junk/emulation nfs4 vers=4.2,hard,xprtsec=mtls,...`:
    ```
    grep /mnt/junk /etc/fstab
    ```
 8. **desk:** Use a mount, which mounts it. Expect the dataset's folders
-   (`games` is empty until 16.4; `media` has 16.2's copy):
+   (`emulation`, then `games`, is empty until 16.4; `media` has 16.2's copy):
    ```
-   ls -la /mnt/junk/games /mnt/junk/media
+   ls -la /mnt/junk/emulation /mnt/junk/media
    ```
 9. **desk:** It's NFS 4.2 over TLS. Expect `nfs4`, `vers=4.2`, `hard` and
    `xprtsec=mtls` in the options of both:
@@ -2169,11 +2169,11 @@ here, and no container uses its mounts. deck must be docked.
 10. **desk:** A write lands as 1000:1000 (`all_squash`), even from root.
     Expect `1000 1000` on the file:
     ```
-    sudo touch /mnt/junk/games/.write-test && ls -ln /mnt/junk/games/.write-test
+    sudo touch /mnt/junk/emulation/.write-test && ls -ln /mnt/junk/emulation/.write-test
     ```
 11. **desk:** Remove it:
     ```
-    sudo rm /mnt/junk/games/.write-test
+    sudo rm /mnt/junk/emulation/.write-test
     ```
 12. **desk:** kiwix is read-only from desk. Expect `Read-only file
     system`:
@@ -2192,7 +2192,7 @@ here, and no container uses its mounts. deck must be docked.
 
 Then the others, one at a time: nuc, techtop, deck, pi4. For each, steps 4
 to 6 with `--limit <host>`, then on that host steps 7 to 11, 13 and 14,
-with one of its own datasets in place of `games` and `media` (pi4: only
+with one of its own datasets in place of `emulation` and `media` (pi4: only
 steps 13 and 14). Don't leave `.write-test` files behind: `media` is what
 Plex scans.
 
@@ -2402,7 +2402,8 @@ What's left on landfill after 16.3, decided 2026-12-14:
 | deck's `tdarr flows/` (hand exports) | git: `docs/tdarr/` in this repo; nothing to run |
 | pi4's `certs/` (an old mkcert key and cert for Vaultwarden on pi4, unused) | nowhere: stays on landfill and is wiped with it |
 | Syncthing | nothing: `junk/syncthing` stays empty |
-| `emulation` (to `junk/games`), Home Assistant's backups (to `junk/backups/homeassistant`, renamed 2026-12-14) | not written yet |
+| Emulation: junkyard's `media/games` (the ROM library, from 16.2), desk's play set, scraped art and old Syncthing saves | one dataset, `junk/emulation` (renamed from `games`), below |
+| Home Assistant's backups (to `junk/backups/homeassistant`, renamed 2026-12-14) | not written yet |
 
 #### Audiobookshelf's metadata
 
@@ -2450,6 +2451,150 @@ on techtop, where Borg backs up `/srv`. Outside 04:00 to 05:59.
    plays.
 
 landfill's copy stays as it is, unused, until landfill is wiped.
+
+#### Emulation
+
+Decided 2026-12-14: everything emulation in one dataset, `junk/emulation`
+(the empty `junk/games`, renamed), exported to desk and deck (design.md,
+"Datasets"). desk keeps playing from its own disk; junkyard holds the copy.
+
+| Into `/junk/emulation/` | From | Files |
+|---|---|---|
+| `library/` | junkyard's `/junk/media/games`, xbox included (1.4 TB), then removed from media | 3,615 |
+| `media/` | desk's `/mnt/data2/emulation_media` (scraped art) | 1,508 |
+| `desk_roms/` | desk's `/mnt/data2/emulation_roms` (its play set, its own layout: nothing merged into `library/`) | 340 |
+| `desk_syncthing_saves/` | desk's `/mnt/data/syncthing/emulation` (RetroArch, PCSX2, Dolphin saves and settings; Syncthing's `.stfolder` and `.stignore` stay behind) | 34,490 |
+
+Outside 04:00 to 05:59. Open a terminal on junkyard (in tmux) and one on
+desk before step 1: steps 1 to 10 go back and forth once and should run
+without a pause.
+
+**The rename.** desk has `/mnt/junk/games` mounted; it's stopped first (a
+renamed dataset under a live mount gives "stale file handle" errors), with
+desk's share health check, which would otherwise remount it within a minute.
+`shares.yml` starts the check again.
+
+1. **desk:** Stop the health check and the games mount:
+   ```
+   sudo systemctl stop check-shares-health.timer mnt-junk-games.automount mnt-junk-games.mount
+   ```
+2. **junkyard:** games is empty. Expect no output:
+   ```
+   ls -A /junk/games
+   ```
+3. **junkyard:** Rename it (snapshots and settings come along; the
+   mountpoint follows the name):
+   ```
+   sudo zfs rename junk/games junk/emulation
+   ```
+4. **desk:** Dry run of junkyard's side. Expect sanoid's config
+   (`[junk/games]` becomes `[junk/emulation]`) and the exports file
+   (`/junk/games` gone, `/junk/emulation` for desk and deck):
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags datasets,sanoid,nfs --check --diff
+   ```
+5. **desk:** The real run:
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags datasets,sanoid,nfs
+   ```
+6. **desk:** Dry run of desk's mounts. Expect the fstab line for
+   `/mnt/junk/games` removed and one for `/mnt/junk/emulation` added, and
+   `shares-recovery.conf`'s `MOUNTS` and `MOUNT_SERVER` with emulation:
+   ```
+   ansible-playbook playbooks/shares.yml --limit desk --check --diff
+   ```
+7. **desk:** The real run (it starts the health check again):
+   ```
+   ansible-playbook playbooks/shares.yml --limit desk
+   ```
+8. **desk:** Dry run of deck's mounts (deck docked). Expect one fstab line
+   added, `/mnt/junk/emulation`, and the conf with it:
+   ```
+   ansible-playbook playbooks/shares.yml --limit deck --check --diff
+   ```
+9. **desk:** The real run:
+   ```
+   ansible-playbook playbooks/shares.yml --limit deck
+   ```
+10. **desk:** The new mount. Expect an empty listing, no error:
+    ```
+    ls -la /mnt/junk/emulation
+    ```
+
+**desk's three folders.** The destinations are new and nothing is deleted,
+so no dry runs; each copy is checked with `diff` after. NFS writes every
+file as uid 1000 on junkyard, so no `sudo`.
+
+11. **desk:** The saves. Expect `Number of regular files transferred:
+    34,490`:
+    ```
+    rsync -rt --exclude=/.stfolder --exclude=/.stignore --stats /mnt/data/syncthing/emulation/ /mnt/junk/emulation/desk_syncthing_saves/
+    ```
+12. **desk:** Compare. Expect only `Only in /mnt/data/syncthing/emulation:
+    .stfolder` and `... .stignore`:
+    ```
+    diff -rq /mnt/data/syncthing/emulation /mnt/junk/emulation/desk_syncthing_saves
+    ```
+13. **desk:** The scraped art. Expect `Number of regular files transferred:
+    1,508`:
+    ```
+    rsync -rt --stats /mnt/data2/emulation_media/ /mnt/junk/emulation/media/
+    ```
+14. **desk:** Compare. Expect no output:
+    ```
+    diff -rq /mnt/data2/emulation_media /mnt/junk/emulation/media
+    ```
+15. **desk:** The play set (46 GB). Expect `Number of regular files
+    transferred: 340`:
+    ```
+    rsync -rt --stats /mnt/data2/emulation_roms/ /mnt/junk/emulation/desk_roms/
+    ```
+16. **desk:** Compare. Expect no output:
+    ```
+    diff -rq /mnt/data2/emulation_roms /mnt/junk/emulation/desk_roms
+    ```
+
+**The library,** on junkyard itself: disk to disk, much faster than over
+the network. Two datasets are two filesystems, so this is a copy, then
+removing the original; media has no snapshots, so the removal is final,
+and only comes after the check.
+
+17. **junkyard (in tmux):** The copy (about 1.4 TB; an hour or more):
+    ```
+    sudo rsync -rt --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --info=progress2 /junk/media/games/ /junk/emulation/library/
+    ```
+18. **junkyard:** Check it matches. Expect no output (rsync compares size
+    and time of every file and would list any that differ or are missing):
+    ```
+    sudo rsync -rt --exclude=.DS_Store --dry-run --itemize-changes /junk/media/games/ /junk/emulation/library/
+    ```
+19. **junkyard:** Count both. Expect the same number twice (3,615, or a few
+    fewer if some were `.DS_Store`):
+    ```
+    sudo find /junk/media/games -type f ! -name .DS_Store | wc -l; sudo find /junk/emulation/library -type f | wc -l
+    ```
+20. **junkyard:** Remove the original from media (final: media has no
+    snapshots; the copy in emulation has):
+    ```
+    sudo rm -rf /junk/media/games
+    ```
+21. **junkyard:** The export and sanoid. Expect `/junk/emulation` for desk
+    and deck in the first, and an `OK` line from the second:
+    ```
+    sudo exportfs -v
+    ```
+    ```
+    sudo /usr/local/sbin/sanoid --monitor-snapshots
+    ```
+22. **deck:** deck's mount. Expect `desk_roms`, `desk_syncthing_saves`,
+    `library` and `media`:
+    ```
+    ls /mnt/junk/emulation
+    ```
+
+desk's own copies (`data2`, `/mnt/data/syncthing/emulation`) stay where
+they are: desk plays from `data2`, and the old Syncthing folder can go
+whenever you decide.
 
 #### Home Assistant's dataset under `backups/`
 

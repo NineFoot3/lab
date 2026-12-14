@@ -46,7 +46,9 @@ junkyard_pool_props:
 junkyard_datasets:
   - { name: media, props: { recordsize: 1M }, owner: 1000, mode: "0755", snapshots: none, nfs: [techtop, deck, desk] }
   - { name: bittorrent, owner: 1000, mode: "0755", snapshots: none, nfs: [techtop, desk], nfs_ro: [desk] }
-  - { name: games, owner: 1000, mode: "0755", snapshots: standard, nfs: [desk] }
+  # Everything emulation: the ROM library, the front end's media, desk's play
+  # set and saves. Was "games" until 2026-12-14 (runbook 16.4).
+  - { name: emulation, owner: 1000, mode: "0755", snapshots: standard, nfs: [desk, deck] }
   - { name: kiwix, owner: 1000, mode: "0755", snapshots: none, nfs: [nuc, desk], nfs_ro: [desk] }
   - { name: storage, owner: 1000, mode: "0755", snapshots: standard, nfs: [desk] }
   - { name: syncthing, owner: 1000, mode: "0755", snapshots: standard, nfs: [nuc, desk] }
