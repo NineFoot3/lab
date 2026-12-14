@@ -1725,7 +1725,7 @@ The play refuses to run from 04:00 to 05:59.
 ### 15.2 Check
 
 1. **junkyard:** pi4's account. Expect uid and gid 851, home
-   `/home/borg-pi4` (until 2026-12-14 it was `/junk/backups/pi4`: 15.5),
+   `/` (until 2026-12-14 it was `/junk/backups/pi4`: 15.5),
    shell `/bin/bash`:
    ```
    getent passwd borg-pi4
@@ -2010,16 +2010,16 @@ removed with the rest of landfill (section 16).
 Added 2026-12-14. Each Borg login logged two SELinux denials: sshd
 resolves the account's home at login, and the home was the repo folder in
 the pool, whose label (`public_content_rw_t`) sshd may not search. The
-homes move to `/home/borg-<host>`, where the policy's own home labels apply;
-the repos stay where they are (design.md, "Borg"). The same run installs
-`setools-console` (`sesearch`, `seinfo`), used here to check the reason
-before and after.
+accounts' home becomes `/`, as for RHEL's own system accounts: `borg serve`
+never writes to its home (checked: nothing but `borg` in pi4's folder after
+three nights), and the repos stay where they are (design.md, "Borg"). The
+same run installs `setools-console` (`sesearch`, `seinfo`), used here to
+check the reason.
 
 Outside 04:00 to 05:59 (the play refuses then).
 
-1. **desk:** Dry run. Expect `setools-console` installed (under base),
-   the five accounts changed (their home) and five homes made, nothing
-   else:
+1. **desk:** Dry run. Expect `setools-console` installed (under base) and
+   the five accounts changed (their home), nothing else:
    ```
    ansible-playbook playbooks/junkyard.yml --tags base,borg --check --diff
    ```
@@ -2027,47 +2027,38 @@ Outside 04:00 to 05:59 (the play refuses then).
    ```
    ansible-playbook playbooks/junkyard.yml --tags base,borg
    ```
-3. **junkyard:** The policy, the reason: sshd's session domain may search
-   home folders. Expect at least one `allow` line:
-   ```
-   sesearch -A -s sshd_session_t -t user_home_dir_t -c dir -p search
-   ```
-4. **junkyard:** And may not search the pool's label. Expect no output:
+3. **junkyard:** The reason, in the policy: sshd's session domain may not
+   search the pool's label. Expect no output:
    ```
    sesearch -A -s sshd_session_t -t public_content_rw_t -c dir -p search
    ```
-5. **junkyard:** pi4's account. Expect home `/home/borg-pi4`:
+4. **junkyard:** pi4's account. Expect home `/`:
    ```
    getent passwd borg-pi4
    ```
-6. **junkyard:** The homes. Expect five, each owned by its account,
-   `drwx------`, labeled `user_home_dir_t`:
-   ```
-   sudo ls -ldZ /home/borg-*
-   ```
-7. **junkyard:** The repo folders didn't move. Expect each
-   `/junk/backups/<host>/borg` still there:
+5. **junkyard:** The repo folders are untouched. Expect all five
+   `/junk/backups/<host>/borg`:
    ```
    sudo ls -d /junk/backups/*/borg
    ```
-8. **pi4:** A backup by hand, the smallest repo (it stops and restarts
+6. **pi4:** A backup by hand, the smallest repo (it stops and restarts
    pi4's labeled containers, as the nightly run does). Expect `0`:
    ```
    sudo /usr/local/bin/borg-backup.sh; echo $?
    ```
-9. **junkyard:** No denials from that login. Expect no output:
+7. **junkyard:** No denials from that login. Expect no output:
    ```
    sudo ausearch -m avc -ts recent | grep 'comm="sshd-session"'
    ```
-10. **pi4:** The log. Expect the archive's stats and `Backup complete`:
-    ```
-    sudo journalctl -t borg-backup --since -15min --no-pager
-    ```
-11. **The next morning, junkyard:** The nightly backups logged no
-    denials. Expect no output:
-    ```
-    sudo ausearch -m avc -ts today | grep 'comm="sshd-session"'
-    ```
+8. **pi4:** The log. Expect the archive's stats and `Backup complete`:
+   ```
+   sudo journalctl -t borg-backup --since -15min --no-pager
+   ```
+9. **The next morning, junkyard:** The nightly backups logged no
+   denials. Expect no output:
+   ```
+   sudo ausearch -m avc -ts today | grep 'comm="sshd-session"'
+   ```
 
 ## 16. Moving data from landfill
 
