@@ -44,11 +44,12 @@ reboots.
 - 16, moving data from landfill: 16.1 (NFS mounts on the hosts), 16.2
   (the bulk copy, 12-11 to 12-13, 5.2 TiB, no errors) and 16.3 (catch-up
   and switch, under Docker) done 2026-12-13. 16.4: Audiobookshelf's
-  metadata done 2026-12-14 (the host folders are settled); `emulation` and
+  metadata and the homeassistant rename done 2026-12-14; `emulation` and
   HA's backups not written yet.
 - 17, the off-site copy of the Borg repos: done 2026-12-13 to 12-14 (first
   06:30 run 12-14).
-- 18, the ZFS ARC limit: written 2026-12-14.
+- 18, the ZFS ARC limit: done 2026-12-14 (8 GiB, on trial until about
+  12-21); step 7 at the next reboot.
 
 Not written yet: each gets its steps when it's next.
 
