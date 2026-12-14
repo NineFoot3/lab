@@ -82,6 +82,7 @@
       - syncthing
       - libvirt-daemon-kvm
       - node-exporter
+      - setools-console   # sesearch, seinfo, sedta: query the SELinux policy
 
     # Sunshine (game streaming) from the LAN and WireGuard; LocalSend from the
     # LAN only; node-exporter from nuc only. Strings must match firewalld's own normalized form exactly, or

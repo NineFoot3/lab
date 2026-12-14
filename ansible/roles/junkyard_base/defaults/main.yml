@@ -28,6 +28,9 @@ junkyard_packages:
   - fastfetch
   - node-exporter
   - dnf-automatic
+  # sesearch, seinfo, sedta: query the loaded SELinux policy (what a rule
+  # allows) before changing labels or writing a module.
+  - setools-console
 
 # Cockpit without weak deps: cockpit-packagekit would run PackageKit next
 # to dnf-automatic.

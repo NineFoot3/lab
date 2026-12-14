@@ -396,7 +396,8 @@ Decided 2026-12-11 (runbook section 15):
 
 - **Over SSH, not CIFS.** Each host backs up to junkyard as its own
   account, `borg-<host>` (fixed uid/gid 850 to 854). The account owns only
-  `/junk/backups/<host>` (0700). Chosen over one shared `borg` account:
+  `/junk/backups/<host>` (0700) in the pool; its home is an ordinary
+  `/home/borg-<host>` (see the SELinux note below). Chosen over one shared `borg` account:
   isolation then rested on each key's restriction alone; with one account
   per host, Unix permissions still keep a host out of the others' repos if
   a restriction were ever wrong.
@@ -437,6 +438,24 @@ Decided 2026-12-11 (runbook section 15):
   landfill (pi4's `certs/`, techtop's `audiobookshelf_metadata/`, deck's
   `tdarr flows/`) are section 16's: they can't share `backups/<host>`,
   which only its Borg account can reach, so they need a dataset of their own.
+
+**The homes are under `/home`, not the repo folders (2026-12-14).** At
+first each account's home was its `/junk/backups/<host>`. Every Borg login
+then logged two SELinux denials: sshd's privileged half (`sshd-session`,
+`sshd_session_t`) resolves the home at login (`realpath`, for its key-file
+checks), and was denied `search` on `/junk`, labeled `public_content_rw_t`
+for the shares. Backups still worked, since `borg serve` is forced with an
+absolute repo path and never needs the home, but the audit log filled with
+noise that would hide a real denial.
+
+Options were: label `/junk/backups` like `/home` (`semanage fcontext -e
+/home`), which still leaves `/junk` itself unsearchable and relabels the
+repos `user_home_t`; a local policy module allowing sshd into the share
+label, which widens sshd's reach into every share; or move the homes.
+Moved: `/home/borg-<host>` gets the policy's own home labels, so nothing in
+the policy changes, and the repos keep their label. Checked with `sesearch`
+(runbook 15.5): `sshd_session_t` may search `user_home_dir_t`, not
+`public_content_rw_t`.
 
 ## Moving data from landfill
 

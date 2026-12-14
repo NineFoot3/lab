@@ -1,9 +1,11 @@
 ---
 # junkyard as the Borg target (runbook section 15; design.md, "Borg").
-# Each client logs in as its own account, borg-<host>, which owns only
-# /junk/backups/<host> (the dataset, made with its owner and refquota by
-# junkyard_datasets, which runs after this role so the owners exist). The client's key is written by borg.yml, which
-# makes it on the client; this role only makes the place it goes.
+# Each client logs in as its own account, borg-<host> (home
+# /home/borg-<host>), which owns only /junk/backups/<host> in the pool: the
+# dataset, made with its owner and refquota by junkyard_datasets, which runs
+# after this role so the owners exist. The client's key is written by
+# borg.yml, which makes it on the client; this role only makes the place it
+# goes.
 
 - name: Borg (EPEL)
   ansible.builtin.dnf:
@@ -29,19 +31,41 @@
 
 # A shell is needed: sshd runs a key's forced command through it. The
 # account has no password, and its key may run only borg serve.
+# Its home is an ordinary one under /home, not its repo folder: at each
+# login sshd resolves the home (realpath, for its key-file checks), and
+# SELinux lets sshd search home types (home_root_t, user_home_dir_t) but
+# not the pool's share label (public_content_rw_t on /junk), which logged
+# two denials per backup (design.md, "Borg"). borg serve doesn't need its
+# home: the key's forced command names the repo by absolute path.
+# move_home stays false: changing the home must never move the repo.
 - name: An account per Borg client
   ansible.builtin.user:
     name: "borg-{{ item.key }}"
     uid: "{{ item.value }}"
     group: "borg-{{ item.key }}"
     system: true
-    home: "/{{ junkyard_pool }}/backups/{{ item.key }}"
+    home: "/home/borg-{{ item.key }}"
     create_home: false
+    move_home: false
     shell: /bin/bash
     comment: "Borg backups from {{ item.key }}"
   loop: "{{ junkyard_borg_users | dict2items }}"
   loop_control:
     label: "borg-{{ item.key }}"
+
+# Empty: no skeleton files. setype _default applies the policy's own label
+# for the path (user_home_dir_t), as useradd would have.
+- name: Each Borg account's home
+  ansible.builtin.file:
+    path: "/home/borg-{{ item.key }}"
+    state: directory
+    owner: "borg-{{ item.key }}"
+    group: "borg-{{ item.key }}"
+    mode: "0700"
+    setype: _default
+  loop: "{{ junkyard_borg_users | dict2items }}"
+  loop_control:
+    label: "/home/borg-{{ item.key }}"
 
 # Root-owned, so an account can't change its own key, even from inside
 # its home. Each file is written by borg.yml.

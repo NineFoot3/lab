@@ -39,6 +39,7 @@ reboots.
   first nightly backup to junkyard 12-12). 15.4 (nuc, deck, desk,
   techtop) steps 1 to 19 done 2026-12-13; 20 and 21 (the first nightly
   backups) on 12-14.
+  15.5 (the accounts' homes out of the pool) written 2026-12-14.
 - 16, moving data from landfill: 16.1 (NFS mounts on the hosts), 16.2
   (the bulk copy, 12-11 to 12-13, 5.2 TiB, no errors) and 16.3 (catch-up
   and switch, under Docker) done 2026-12-13. 16.4 not written yet.
@@ -1724,7 +1725,8 @@ The play refuses to run from 04:00 to 05:59.
 ### 15.2 Check
 
 1. **junkyard:** pi4's account. Expect uid and gid 851, home
-   `/junk/backups/pi4`, shell `/bin/bash`:
+   `/home/borg-pi4` (until 2026-12-14 it was `/junk/backups/pi4`: 15.5),
+   shell `/bin/bash`:
    ```
    getent passwd borg-pi4
    ```
@@ -2002,6 +2004,70 @@ The next morning, for each host:
 junkyard without an alert, and each `backups/<host>` has its daily
 snapshots. landfill's `backups` share is no longer written to; it's
 removed with the rest of landfill (section 16).
+
+### 15.5 The accounts' homes out of the pool
+
+Added 2026-12-14. Each Borg login logged two SELinux denials: sshd
+resolves the account's home at login, and the home was the repo folder in
+the pool, whose label (`public_content_rw_t`) sshd may not search. The
+homes move to `/home/borg-<host>`, where the policy's own home labels apply;
+the repos stay where they are (design.md, "Borg"). The same run installs
+`setools-console` (`sesearch`, `seinfo`), used here to check the reason
+before and after.
+
+Outside 04:00 to 05:59 (the play refuses then).
+
+1. **desk:** Dry run. Expect `setools-console` installed (under base),
+   the five accounts changed (their home) and five homes made, nothing
+   else:
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags base,borg --check --diff
+   ```
+2. **desk:** The real run:
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags base,borg
+   ```
+3. **junkyard:** The policy, the reason: sshd's session domain may search
+   home folders. Expect at least one `allow` line:
+   ```
+   sesearch -A -s sshd_session_t -t user_home_dir_t -c dir -p search
+   ```
+4. **junkyard:** And may not search the pool's label. Expect no output:
+   ```
+   sesearch -A -s sshd_session_t -t public_content_rw_t -c dir -p search
+   ```
+5. **junkyard:** pi4's account. Expect home `/home/borg-pi4`:
+   ```
+   getent passwd borg-pi4
+   ```
+6. **junkyard:** The homes. Expect five, each owned by its account,
+   `drwx------`, labeled `user_home_dir_t`:
+   ```
+   sudo ls -ldZ /home/borg-*
+   ```
+7. **junkyard:** The repo folders didn't move. Expect each
+   `/junk/backups/<host>/borg` still there:
+   ```
+   sudo ls -d /junk/backups/*/borg
+   ```
+8. **pi4:** A backup by hand, the smallest repo (it stops and restarts
+   pi4's labeled containers, as the nightly run does). Expect `0`:
+   ```
+   sudo /usr/local/bin/borg-backup.sh; echo $?
+   ```
+9. **junkyard:** No denials from that login. Expect no output:
+   ```
+   sudo ausearch -m avc -ts recent | grep 'comm="sshd-session"'
+   ```
+10. **pi4:** The log. Expect the archive's stats and `Backup complete`:
+    ```
+    sudo journalctl -t borg-backup --since -15min --no-pager
+    ```
+11. **The next morning, junkyard:** The nightly backups logged no
+    denials. Expect no output:
+    ```
+    sudo ausearch -m avc -ts today | grep 'comm="sshd-session"'
+    ```
 
 ## 16. Moving data from landfill
 
@@ -2357,8 +2423,23 @@ landfill's last copy (2026-12-10) and deletes what it compacted away.
    ```
    ansible-playbook playbooks/junkyard.yml --tags offsite,monitoring
    ```
-3. **The box's web console:** Add the key to the sub-account, where
-   landfill's was.
+3. **junkyard:** Add the key to the box's sub-account. Not through the web
+   console: its key list is the main account's, and the sub-account reads
+   only `.ssh/authorized_keys` in its own home. The box's
+   `install-ssh-key` logs in once with the sub-account's password (reset it
+   in the console if it's lost) and adds the key without removing others.
+   `<account>` and `<box>` are `private_offsite_user` and
+   `private_offsite_host` in lab-private. Expect `Key No. 1 (ssh-ed25519
+   junkyard offsite) was installed in RFC4716 format`, then the same `in
+   OpenSSH format` (the box's port 22 reads the first, port 23 the second):
+   ```
+   sudo sh -c 'ssh -p 23 -o UserKnownHostsFile=/root/.ssh/offsite.known_hosts -o StrictHostKeyChecking=yes -o PubkeyAuthentication=no <account>@<box> install-ssh-key < /root/.ssh/offsite.pub'
+   ```
+   A retired machine's key (landfill's, removed 2026-12-13) is taken out by
+   hand: the box's shell can't edit files, so `get` the sub-account's
+   `.ssh/authorized_keys` with sftp from the main account, delete that
+   machine's line in nvim, and `put` it back. Removing a key in the web
+   console doesn't remove it from the box.
 4. **junkyard:** Dry run of the copy. It uses the same key and pinned host
    key as the timer, so this is also the login test. Expect, for each of
    the five hosts, `--- <host> ---`, a few `<f+++++++++ <host>/borg/...`
@@ -2367,8 +2448,9 @@ landfill's last copy (2026-12-10) and deletes what it compacted away.
    ```
    sudo /usr/local/libexec/junkyard-offsite --dry-run --itemize-changes
    ```
-   - `Permission denied (publickey)`: the key isn't on the box yet (step 3),
-     or the console hasn't applied it; wait a minute.
+   - `Permission denied (publickey,password)`: the key isn't in the
+     sub-account's `authorized_keys` (step 3). A key added in the web
+     console gives exactly this (found 2026-12-13).
    - `Host key verification failed`: the box answered with a key other
      than the pinned one. Stop: compare its fingerprint with the one in
      lab-private's comment before changing anything.
@@ -2383,13 +2465,18 @@ landfill's last copy (2026-12-10) and deletes what it compacted away.
    ```
    sudo journalctl -u junkyard-offsite -b --no-pager
    ```
-7. **junkyard:** No SELinux denials. Expect `<no matches>`:
+7. **junkyard:** No SELinux denials for the copy's own `rsync` and `ssh`.
+   Expect no output. (Not `ausearch -c ssh`: that also lists
+   `sshd-session` denials from incoming Borg logins, a separate known issue,
+   design.md "Borg target".)
    ```
-   sudo ausearch -m avc -ts today -c rsync
+   sudo ausearch -m avc -ts today | grep -E 'comm="(ssh|rsync)"'
    ```
-8. **junkyard:** The same for ssh. Expect `<no matches>`:
+8. **junkyard:** The run took the unit's path, not a hand run's. Expect
+   `Started` and `Finished` (or `Deactivated successfully`) lines with
+   step 5's time:
    ```
-   sudo ausearch -m avc -ts today -c ssh
+   sudo journalctl -u junkyard-offsite -b --no-pager -g 'Started|Finished|Deactivated'
    ```
 9. **junkyard:** The stamp the health check reads. Expect a file with
    step 5's time:
