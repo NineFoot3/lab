@@ -212,6 +212,37 @@ only exists in the initramfs); after the switch to the real root they run as
 before. It's pinned to the installed `zfs` version (the hold hides it from
 dnf otherwise), and a hold lift upgrades it with the rest.
 
+### ARC
+
+Decided 2026-12-13, set 2026-12-14 (runbook 18): the ARC, ZFS's read cache
+in RAM, is capped at 8 GiB (`junkyard_zfs_arc_max_gib`,
+`/etc/modprobe.d/zfs.conf`). ZFS's default is half of RAM, 15.4 GiB of 30.8;
+it was full on 2026-12-13. ARC memory counts as "used" (not as cache in
+`free`'s sense) and ZFS gives it back slowly when something else needs RAM,
+so the room is reserved up front for what's planned on this box:
+
+| | GiB |
+|---|---|
+| ARC | 8 |
+| RHEL itself | about 3 |
+| IdM VM (phase 6) | 4 |
+| Keycloak and Postgres (phase 7) | about 1.5 |
+| Left over | about 14 |
+
+**Why 8, on trial.** The range was 8 to 12. `arc_summary` on 2026-12-14,
+after 5 days at the full 15.4 GiB (a week of bulk copying, so not typical):
+86% of reads hit the cache; metadata 100%, and it took only about 1.2 GiB;
+6.1 GiB of data had been read more than once. Of 7.2 million misses, only
+44 thousand were **ghost hits** (reads of something the ARC had evicted,
+which a bigger ARC would have caught): the misses were first-time reads,
+which no cache size helps. So 8 should hold what's worth caching. A normal
+week at 8 decides it: many ghost hits mean the extra 4 GiB would pay, and
+the cap goes back to 12 (one variable, applied live).
+
+The cap is a module option, so it's in the initramfs too (zfs-dracut loads
+zfs there), and the play sets the live value through sysfs: no reboot
+needed.
+
 ## Datasets
 
 Decided 2026-12-09. A dataset is where a property changes: snapshots, which
@@ -230,7 +261,7 @@ are set before the copy from landfill. Mountpoints are `/junk/<name>`.
 | `junk/storage` | `archive_work_through`, `os store`, `software store` | `standard` | desk (NFS); macbook over Samba, later |
 | `junk/syncthing` | Nothing: stays empty (nuc as a Syncthing source wasn't needed; decided 2026-12-14). Permissions not settled | `standard` | nuc, desk (NFS) |
 | `junk/backups/<host>` | Each host's Borg repo, nothing else | `backups` | nothing: Borg over SSH |
-| `junk/homeassistant` | HA's backup tarballs | `backups` | HA (NFS, from HAOS's network storage) |
+| `junk/backups/homeassistant` | HA's backup tarballs (was `junk/homeassistant` until 2026-12-14) | `backups` | HA (NFS, from HAOS's network storage) |
 
 Why:
 
@@ -248,13 +279,16 @@ Why:
   ROMs and scraped images rarely change, so the snapshots stay small. The saves
   leave Syncthing: only desk ever used that folder.
 - **homeassistant on the `backups` template:** it holds nightly tarballs, not
-  live data.
+  live data. Under `backups/` (renamed 2026-12-14), so every backup lives
+  there. It's its own ZFS filesystem, and an NFS export never reaches past
+  its own filesystem, so HA's IP-only export can't see the Borg repos next
+  to it.
 - **desk gets everything but the backups** (decided 2026-12-12): it's where
   everything is done, and it already mounts all of landfill. Read-only on
   bittorrent and kiwix: only qBittorrent and the ZIM updater should change
   those. Fixing something there by hand is done on junkyard itself, where
   `richard` is uid 1000 and so owns every file in the shared datasets. Not
-  `backups/` (Borg over SSH only) or homeassistant (restores go through HA).
+  `backups/` (Borg over SSH only, and HA's backups: restores go through HA).
 
 What the play sets (runbook section 10):
 
@@ -481,7 +515,7 @@ folders with no purpose.
   comes when each host is rebuilt as RHEL, much later, and the services
   shouldn't stay stopped until then. media and bittorrent switch together:
   qBittorrent, Sonarr and Radarr mount both.
-- Home Assistant's backups (to `junk/homeassistant` over NFS) and the
+- Home Assistant's backups (to `junk/backups/homeassistant` over NFS) and the
   macbook's Finder mounts.
 - Syncthing's folders to `junk/syncthing`, and the `emulation` folder to
   `junk/games`.

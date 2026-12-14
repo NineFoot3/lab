@@ -50,13 +50,16 @@ junkyard_datasets:
   - { name: kiwix, owner: 1000, mode: "0755", snapshots: none, nfs: [nuc, desk], nfs_ro: [desk] }
   - { name: storage, owner: 1000, mode: "0755", snapshots: standard, nfs: [desk] }
   - { name: syncthing, owner: 1000, mode: "0755", snapshots: standard, nfs: [nuc, desk] }
-  - { name: homeassistant, owner: 1000, mode: "0755", snapshots: backups, nfs: [ha] }
   - { name: backups, owner: 0, mode: "0755", snapshots: none }
   - { name: backups/nuc, props: { refquota: 50G }, owner: "{{ junkyard_borg_users.nuc }}", mode: "0700", snapshots: backups }
   - { name: backups/pi4, props: { refquota: 25G }, owner: "{{ junkyard_borg_users.pi4 }}", mode: "0700", snapshots: backups }
   - { name: backups/techtop, props: { refquota: 200G }, owner: "{{ junkyard_borg_users.techtop }}", mode: "0700", snapshots: backups }
   - { name: backups/deck, props: { refquota: 150G }, owner: "{{ junkyard_borg_users.deck }}", mode: "0700", snapshots: backups }
   - { name: backups/desk, props: { refquota: 500G }, owner: "{{ junkyard_borg_users.desk }}", mode: "0700", snapshots: backups }
+  # Home Assistant's backup tarballs, over NFS (plain, by IP: HAOS can't do
+  # TLS). Under backups/ with the Borg repos since 2026-12-14 (was
+  # junk/homeassistant): its own filesystem, so its export can't reach them.
+  - { name: backups/homeassistant, owner: 1000, mode: "0755", snapshots: backups, nfs: [ha] }
 
 # Borg (runbook section 15): one account per client, borg-<host>, with this
 # fixed uid and gid. It owns /junk/backups/<host> and nothing else, and its

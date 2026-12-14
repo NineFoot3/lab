@@ -44,9 +44,11 @@ reboots.
 - 16, moving data from landfill: 16.1 (NFS mounts on the hosts), 16.2
   (the bulk copy, 12-11 to 12-13, 5.2 TiB, no errors) and 16.3 (catch-up
   and switch, under Docker) done 2026-12-13. 16.4: Audiobookshelf's
-  metadata written 2026-12-14; `emulation` and HA's backups not written yet.
+  metadata done 2026-12-14 (the host folders are settled); `emulation` and
+  HA's backups not written yet.
 - 17, the off-site copy of the Borg repos: done 2026-12-13 to 12-14 (first
   06:30 run 12-14).
+- 18, the ZFS ARC limit: written 2026-12-14.
 
 Not written yet: each gets its steps when it's next.
 
@@ -94,6 +96,7 @@ Not written yet: each gets its steps when it's next.
 15. [Borg target](#15-borg-target)
 16. [Moving data from landfill](#16-moving-data-from-landfill) (16.4 partly written)
 17. [Off-site copy](#17-off-site-copy)
+18. [ZFS ARC limit](#18-zfs-arc-limit)
 
 Keeping it running (upgrades, re-binding, trouble, the NFS CA): [upkeep.md](upkeep.md).
 
@@ -1102,7 +1105,8 @@ sanoid takes and prunes the snapshots, installed and configured by the play
 (role `junkyard_sanoid`). Which dataset gets which template,
 and why: [design: Snapshots](design.md#snapshots). In short: `standard`
 (24 hourly, 7 daily, 4 weekly) on games, storage and syncthing; `backups`
-(7 daily, 4 weekly) on homeassistant and the five under `backups/`; none on
+(7 daily, 4 weekly) on the six under `backups/` (the five Borg repos and
+homeassistant, which was `junk/homeassistant` until 2026-12-14); none on
 the rest.
 
 ### 11.1 Deploy
@@ -1142,8 +1146,8 @@ The play refuses to run from 04:00 to 05:59.
    journalctl -u sanoid.service -b --no-pager
    ```
 4. **junkyard:** The snapshots. Expect `_hourly`, `_daily` and `_weekly` on
-   games, storage and syncthing; `_daily` and `_weekly` on homeassistant and
-   each `backups/<host>`; none on media, bittorrent, kiwix or `backups`
+   games, storage and syncthing; `_daily` and `_weekly` on homeassistant
+   (then `junk/homeassistant`) and each `backups/<host>`; none on media, bittorrent, kiwix or `backups`
    itself. `USED` is `0B`: nothing has changed since they were taken. Names
    are in UTC, `CREATION` in local time:
    ```
@@ -1225,7 +1229,7 @@ built this way, and what it does and doesn't protect against:
 | `junk/games` | desk |
 | `junk/kiwix` | nuc |
 | `junk/syncthing` | nuc |
-| `junk/homeassistant` | HA |
+| `junk/backups/homeassistant` | HA |
 
 ### 12.1 Deploy
 
@@ -2397,7 +2401,7 @@ What's left on landfill after 16.3, decided 2026-12-14:
 | deck's `tdarr flows/` (hand exports) | git: `docs/tdarr/` in this repo; nothing to run |
 | pi4's `certs/` (an old mkcert key and cert for Vaultwarden on pi4, unused) | nowhere: stays on landfill and is wiped with it |
 | Syncthing | nothing: `junk/syncthing` stays empty |
-| `emulation` (to `junk/games`), Home Assistant's backups (to `junk/homeassistant`) | not written yet |
+| `emulation` (to `junk/games`), Home Assistant's backups (to `junk/backups/homeassistant`, renamed 2026-12-14) | not written yet |
 
 #### Audiobookshelf's metadata
 
@@ -2445,6 +2449,52 @@ on techtop, where Borg backs up `/srv`. Outside 04:00 to 05:59.
    plays.
 
 landfill's copy stays as it is, unused, until landfill is wiped.
+
+#### Home Assistant's dataset under `backups/`
+
+Decided 2026-12-14: `junk/homeassistant` becomes `junk/backups/homeassistant`,
+so every backup lives under `backups/` (design.md, "Datasets"). It's empty
+and HA doesn't use it yet, so a rename is all it takes. The rename comes
+**before** the play: run the other way round, the play would make a second,
+empty dataset. Do steps 2 to 5 in one go: until the play has run, sanoid's
+config still names the old dataset, and the hourly health check would
+report its snapshots missing. Keeping a terminal open on each of junkyard
+and desk helps.
+
+1. **junkyard:** It's empty. Expect no output:
+   ```
+   ls -A /junk/homeassistant
+   ```
+2. **junkyard:** Rename it. Its snapshots and settings come along; its
+   mountpoint follows the name:
+   ```
+   sudo zfs rename junk/homeassistant junk/backups/homeassistant
+   ```
+3. **junkyard:** Check. Expect `junk/backups/homeassistant` mounted at
+   `/junk/backups/homeassistant`, and no `junk/homeassistant`:
+   ```
+   zfs list -o name,mountpoint -r junk
+   ```
+4. **desk:** Dry run. Expect two changes: sanoid's config
+   (`[junk/homeassistant]` becomes `[junk/backups/homeassistant]`) and the
+   exports file (`/junk/homeassistant` becomes `/junk/backups/homeassistant`):
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags datasets,sanoid,nfs --check --diff
+   ```
+5. **desk:** The real run:
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags datasets,sanoid,nfs
+   ```
+6. **junkyard:** The export. Expect `/junk/backups/homeassistant` with HA's
+   address, and no `/junk/homeassistant`:
+   ```
+   sudo exportfs -v
+   ```
+7. **junkyard:** sanoid is happy with the new name. Expect a line starting
+   `OK`:
+   ```
+   sudo /usr/local/sbin/sanoid --monitor-snapshots
+   ```
 
 ## 17. Off-site copy
 
@@ -2546,3 +2596,46 @@ landfill's last copy (2026-12-10) and deletes what it compacted away.
 A failed run alerts through `junkyard-alert@` (the journal has why: a
 locked repo, rsync's exit code). If runs stop happening at all, the hourly
 health check alerts once the last success is 36 hours old.
+
+## 18. ZFS ARC limit
+
+The ARC (ZFS's read cache in RAM) is capped at 8 GiB, on trial, instead of
+ZFS's default of half of RAM (design.md, "ARC"). The play writes the module
+option, rebuilds the initramfs (zfs loads there), and sets the live value,
+so no reboot is needed. Outside 04:00 to 05:59.
+
+1. **desk:** Dry run. Expect `ZFS ARC limit (module option)` and `Set the
+   live ARC limit` changed, `Rebuild every initramfs` changed, nothing else:
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags storage --check --diff
+   ```
+2. **desk:** The real run. The initramfs rebuild takes a minute:
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags storage
+   ```
+3. **junkyard:** The live limit. Expect `8589934592` (8 GiB in bytes):
+   ```
+   cat /sys/module/zfs/parameters/zfs_arc_max
+   ```
+4. **junkyard:** The ARC's own view. Expect `c_max` at `8589934592`, and
+   `size` at or below it (it shrinks within seconds):
+   ```
+   awk '/^(c_max|size) / {print $1, $3}' /proc/spl/kstat/zfs/arcstats
+   ```
+5. **junkyard:** The boot kernel's initramfs has the file. Expect
+   `etc/modprobe.d/zfs.conf`:
+   ```
+   sudo lsinitrd /boot/initramfs-$(uname -r).img | grep modprobe.d/zfs
+   ```
+6. **junkyard:** The trial's starting point. The counters run from boot, so
+   a week from now these are subtracted from the new values (design.md,
+   "ARC"). Save the output where you'll find it:
+   ```
+   date '+%F %R'; awk '/^(hits|misses|mru_ghost_hits|mfu_ghost_hits) / {print $1, $3}' /proc/spl/kstat/zfs/arcstats
+   ```
+7. **junkyard (the next reboot):** The limit holds after a boot. Expect
+   `8589934592` again (a reboot also resets the counters: then step 6 isn't
+   needed, the new values are the trial's own):
+   ```
+   cat /sys/module/zfs/parameters/zfs_arc_max
+   ```
