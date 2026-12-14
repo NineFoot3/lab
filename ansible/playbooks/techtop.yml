@@ -292,7 +292,9 @@
           - /srv/containers/audiobookshelf:/config
           - /mnt/junk/media/books-audio:/audiobooks
           - /mnt/junk/media/podcasts:/podcasts
-          - /mnt/backups/audiobookshelf_metadata:/metadata
+          # Local, not on a NAS (moved from landfill 2026-12-14, runbook 16.4):
+          # covers, cache, logs and Audiobookshelf's own backups. Borg backs up /srv.
+          - /srv/containers/audiobookshelf/metadata:/metadata
         networks:
           - name: dc1_default
         restart_policy: unless-stopped

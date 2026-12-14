@@ -228,8 +228,8 @@ are set before the copy from landfill. Mountpoints are `/junk/<name>`.
 | `junk/tdarr` | Tdarr's `/temp` (today `media/tdarr_workshop`), **only if it stays on the NAS** | none | deck (NFS) |
 | `junk/kiwix` | `Storage/kiwix/` | none | nuc; desk read-only (NFS) |
 | `junk/storage` | `archive_work_through`, `os store`, `software store` | `standard` | desk (NFS); macbook over Samba, later |
-| `junk/syncthing` | `universal/syncthing/` (minus `emulation`) | `standard` | nuc, desk (NFS) |
-| `junk/backups/<host>` | Each host's Borg repo, plus pi4's `certs/` and techtop's `audiobookshelf_metadata/` | `backups` | nothing: Borg over SSH |
+| `junk/syncthing` | Nothing: stays empty (nuc as a Syncthing source wasn't needed; decided 2026-12-14). Permissions not settled | `standard` | nuc, desk (NFS) |
+| `junk/backups/<host>` | Each host's Borg repo, nothing else | `backups` | nothing: Borg over SSH |
 | `junk/homeassistant` | HA's backup tarballs | `backups` | HA (NFS, from HAOS's network storage) |
 
 Why:
@@ -435,9 +435,13 @@ Decided 2026-12-11 (runbook section 15):
   1.4.0, deck 1.4.5. Any 1.4 client works with a 1.4 server.
 - Not yet: junkyard backing itself up ([below](#backing-up-junkyard-itself)),
   and joining `borg_hosts`. The non-Borg folders in each host's folder on
-  landfill (pi4's `certs/`, techtop's `audiobookshelf_metadata/`, deck's
-  `tdarr flows/`) are section 16's: they can't share `backups/<host>`,
-  which only its Borg account can reach, so they need a dataset of their own.
+  landfill can't share `backups/<host>`, which only its Borg account can
+  reach. Decided 2026-12-14 (runbook 16.4): techtop's
+  `audiobookshelf_metadata/` moves to techtop's own disk
+  (`/srv/containers/audiobookshelf/metadata`, backed up by Borg); deck's
+  `tdarr flows/` (hand exports) go into git, `docs/tdarr/`; pi4's `certs/`
+  (an old mkcert key and cert, unused) stays on landfill and is wiped with
+  it.
 
 **The accounts' home is `/`, not the repo folder (2026-12-14).** At first
 each account's home was its `/junk/backups/<host>`. Every Borg login then

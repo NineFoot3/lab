@@ -43,7 +43,8 @@ reboots.
   (the nightly runs' check) on 12-15.
 - 16, moving data from landfill: 16.1 (NFS mounts on the hosts), 16.2
   (the bulk copy, 12-11 to 12-13, 5.2 TiB, no errors) and 16.3 (catch-up
-  and switch, under Docker) done 2026-12-13. 16.4 not written yet.
+  and switch, under Docker) done 2026-12-13. 16.4: Audiobookshelf's
+  metadata written 2026-12-14; `emulation` and HA's backups not written yet.
 - 17, the off-site copy of the Borg repos: done 2026-12-13 to 12-14 (first
   06:30 run 12-14).
 
@@ -91,7 +92,7 @@ Not written yet: each gets its steps when it's next.
 13. [NFS over TLS](#13-nfs-over-tls)
 14. [Scrub and alerts](#14-scrub-and-alerts)
 15. [Borg target](#15-borg-target)
-16. [Moving data from landfill](#16-moving-data-from-landfill) (16.4 not written)
+16. [Moving data from landfill](#16-moving-data-from-landfill) (16.4 partly written)
 17. [Off-site copy](#17-off-site-copy)
 
 Keeping it running (upgrades, re-binding, trouble, the NFS CA): [upkeep.md](upkeep.md).
@@ -2079,7 +2080,8 @@ host playbook. Why: [design: Moving data from landfill](design.md#moving-data-fr
 | `Storage/qbittorrent/` | `junk/bittorrent` | techtop (qBittorrent, the *arr) | 16.3, with media |
 | `Storage/media/` (not `tdarr_workshop/`) | `junk/media` | techtop (Plex, the *arr, Tautulli, Audiobookshelf, Pinchflat), deck (Tdarr) | 16.3, after Tdarr's current job |
 | `Storage/archive_work_through`, `os store`, `software store` | `junk/storage` | desk (macbook over Samba, later) | 16.3 |
-| Syncthing, `emulation`, HA's backups, the host folders | see the dataset list | | 16.4, not written yet |
+| techtop's `audiobookshelf_metadata/` | techtop's `/srv/containers/audiobookshelf/metadata` | techtop (Audiobookshelf) | 16.4 |
+| `emulation`, HA's backups | see the dataset list | | 16.4, not written yet |
 
 ### 16.1 Deploy the NFS mounts
 
@@ -2250,7 +2252,7 @@ Three sittings, in any order:
   Tdarr's current job has finished.
 - **storage**: no containers, any time.
 
-Two things stay on landfill for now: Audiobookshelf's metadata
+Two things stay on landfill after 16.3: Audiobookshelf's metadata
 (`/mnt/backups/audiobookshelf_metadata`, a host folder: 16.4) and Tdarr's
 `/temp` (`media/tdarr_workshop`: waits for the decision on Tdarr's cache).
 
@@ -2387,10 +2389,62 @@ until landfill is retired.
 
 ### 16.4 The rest
 
-Not written yet: Syncthing's folders to `junk/syncthing` (nuc), the
-`emulation` folder to `junk/games` (desk), Home Assistant's backups to
-`junk/homeassistant`, and the host folders to each host's `/srv` (pi4's
-`certs/`, techtop's `audiobookshelf_metadata/`, deck's Tdarr `flows/`).
+What's left on landfill after 16.3, decided 2026-12-14:
+
+| What | Where it goes |
+|---|---|
+| techtop's `audiobookshelf_metadata/` | techtop's own disk, below |
+| deck's `tdarr flows/` (hand exports) | git: `docs/tdarr/` in this repo; nothing to run |
+| pi4's `certs/` (an old mkcert key and cert for Vaultwarden on pi4, unused) | nowhere: stays on landfill and is wiped with it |
+| Syncthing | nothing: `junk/syncthing` stays empty |
+| `emulation` (to `junk/games`), Home Assistant's backups (to `junk/homeassistant`) | not written yet |
+
+#### Audiobookshelf's metadata
+
+Audiobookshelf's `/metadata` (covers, cache, logs, its own backups;
+under 1 MB) was on landfill by mistake: it belongs with the container's data
+on techtop, where Borg backs up `/srv`. Outside 04:00 to 05:59.
+
+1. **techtop:** Stop Audiobookshelf, so nothing writes while it's copied:
+   ```
+   docker stop audiobookshelf
+   ```
+2. **techtop:** Copy the folder to techtop's disk:
+   ```
+   sudo rsync -rt --exclude=.DS_Store /mnt/backups/audiobookshelf_metadata/ /srv/containers/audiobookshelf/metadata/
+   ```
+3. **techtop:** Compare. Expect only `Only in /mnt/backups/...: .DS_Store`
+   lines (the Mac's folder files, left out on purpose), nothing else:
+   ```
+   sudo diff -rq /mnt/backups/audiobookshelf_metadata /srv/containers/audiobookshelf/metadata
+   ```
+4. **desk:** Dry run. Expect `audiobookshelf` changed (its `/metadata`
+   mount; it's recreated and started), nothing else:
+   ```
+   ansible-playbook playbooks/techtop.yml --check --diff
+   ```
+5. **desk:** The real run:
+   ```
+   ansible-playbook playbooks/techtop.yml
+   ```
+6. **techtop:** The new mount. Expect
+   `/srv/containers/audiobookshelf/metadata->/metadata` and no
+   `/mnt/backups`:
+   ```
+   docker inspect -f '{{range .Mounts}}{{.Source}}->{{.Destination}} {{end}}' audiobookshelf
+   ```
+7. **techtop:** It started cleanly. Expect no errors in its log:
+   ```
+   docker logs --since 5m audiobookshelf
+   ```
+8. **techtop:** It writes to the new place. Expect today's log file:
+   ```
+   sudo ls -l /srv/containers/audiobookshelf/metadata/logs/daily
+   ```
+9. **Browser:** Audiobookshelf's library shows its covers, and a book
+   plays.
+
+landfill's copy stays as it is, unused, until landfill is wiped.
 
 ## 17. Off-site copy
 

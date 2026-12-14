@@ -1,0 +1,740 @@
+{
+  "name": "movies \u2014 1080p x265 CRF22",
+  "description": "CPU x265 CRF22 (slow) 10-bit. Downscales to 1080p if source is higher. Resolution-aware skip thresholds (files above 1080p always re-encode). Stereo AAC compatibility track (first), all audio AAC. English only. x265 tuned (no-sao, psy-rd). Output size upper-bounded at 200% (no lower bound). MKV container. Guards: stream removal restricted to audio/subtitle (never video); post-encode check that output contains an HEVC video stream, otherwise flow fails without replacing the original.",
+  "tags": "movies",
+  "flowPlugins": [
+    {
+      "name": "Input File",
+      "sourceRepo": "Community",
+      "pluginName": "inputFile",
+      "version": "1.0.0",
+      "id": "INPUT_01",
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "inputsDB": {
+        "fileAccessChecks": "true"
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Check if already x265/HEVC",
+      "sourceRepo": "Community",
+      "pluginName": "checkVideoCodec",
+      "version": "1.0.0",
+      "id": "CODEC_01",
+      "position": {
+        "x": 600,
+        "y": 150
+      },
+      "inputsDB": {
+        "codec": "hevc"
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Check Resolution for Skip Threshold",
+      "sourceRepo": "Community",
+      "pluginName": "checkVideoResolution",
+      "version": "1.0.0",
+      "id": "CHRES_SKIP",
+      "position": {
+        "x": 900,
+        "y": 300
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "720p and below: skip if < 4 Mbps",
+      "sourceRepo": "Community",
+      "pluginName": "checkOverallBitrate",
+      "version": "1.0.0",
+      "id": "BRATE_LOW",
+      "position": {
+        "x": 750,
+        "y": 450
+      },
+      "inputsDB": {
+        "unit": "mbps",
+        "greaterThan": "0",
+        "lessThan": "4"
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "1080p: skip if < 8 Mbps",
+      "sourceRepo": "Community",
+      "pluginName": "checkOverallBitrate",
+      "version": "1.0.0",
+      "id": "BRATE_MID",
+      "position": {
+        "x": 1050,
+        "y": 450
+      },
+      "inputsDB": {
+        "unit": "mbps",
+        "greaterThan": "0",
+        "lessThan": "8"
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Already Good Quality \u2014 Skip",
+      "sourceRepo": "Community",
+      "pluginName": "replaceOriginalFile",
+      "version": "1.0.0",
+      "id": "SKIP_01",
+      "position": {
+        "x": 900,
+        "y": 600
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Begin FFmpeg Command",
+      "sourceRepo": "Community",
+      "pluginName": "ffmpegCommandStart",
+      "version": "1.0.0",
+      "id": "START_01",
+      "position": {
+        "x": 400,
+        "y": 450
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Check Source Resolution",
+      "sourceRepo": "Community",
+      "pluginName": "checkVideoResolution",
+      "version": "1.0.0",
+      "id": "CHRES_ENC",
+      "position": {
+        "x": 400,
+        "y": 600
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Downscale to 1080p",
+      "sourceRepo": "Community",
+      "pluginName": "ffmpegCommandSetVdeoResolution",
+      "version": "1.0.0",
+      "id": "SRES_01",
+      "position": {
+        "x": 200,
+        "y": 750
+      },
+      "inputsDB": {
+        "targetResolution": "1080p"
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Set Video Encoder \u2014 x265 CRF22 CPU",
+      "sourceRepo": "Community",
+      "pluginName": "ffmpegCommandSetVideoEncoder",
+      "version": "1.0.0",
+      "id": "VENC_01",
+      "position": {
+        "x": 400,
+        "y": 900
+      },
+      "inputsDB": {
+        "outputCodec": "hevc",
+        "ffmpegPresetEnabled": "true",
+        "ffmpegPreset": "slow",
+        "ffmpegQualityEnabled": "true",
+        "ffmpegQuality": "22",
+        "hardwareEncoding": "false",
+        "hardwareType": "auto",
+        "hardwareDecoding": "false",
+        "forceEncoding": "true"
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Force 10-bit Output",
+      "sourceRepo": "Community",
+      "pluginName": "ffmpegCommand10BitVideo",
+      "version": "1.0.0",
+      "id": "BIT10_01",
+      "position": {
+        "x": 400,
+        "y": 1050
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "x265 Tuning \u2014 Standard",
+      "sourceRepo": "Community",
+      "pluginName": "ffmpegCommandCustomArguments",
+      "version": "1.0.0",
+      "id": "X265_01",
+      "position": {
+        "x": 400,
+        "y": 1200
+      },
+      "inputsDB": {
+        "inputArguments": "",
+        "outputArguments": "-x265-params rc-lookahead=64:frame-threads=2:deblock=-1,-1:psy-rd=1.1:psy-rdoq=1:aq-mode=1:aq-strength=0.80:ipratio=1.4:pbratio=1.3:qpmax=69:qpmin=10:no-cu-lossless=1:scenecut=40:scenecut-bias=0.1:no-sao=1:no-strong-intra-smoothing=1"
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Remove Non-English Audio Streams",
+      "sourceRepo": "Community",
+      "pluginName": "ffmpegCommandRemoveStreamByProperty",
+      "version": "1.0.0",
+      "id": "RSTR_01",
+      "position": {
+        "x": 400,
+        "y": 1350
+      },
+      "inputsDB": {
+        "codecType": "audio",
+        "propertyToCheck": "tags.language",
+        "valuesToRemove": "eng,und",
+        "condition": "not_includes"
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Remove Non-English Subtitle Streams",
+      "sourceRepo": "Community",
+      "pluginName": "ffmpegCommandRemoveStreamByProperty",
+      "version": "1.0.0",
+      "id": "RSTR_SUB",
+      "position": {
+        "x": 600,
+        "y": 1350
+      },
+      "inputsDB": {
+        "codecType": "subtitle",
+        "propertyToCheck": "tags.language",
+        "valuesToRemove": "eng,und",
+        "condition": "not_includes"
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Ensure Stereo AAC Track (First Position)",
+      "sourceRepo": "Community",
+      "pluginName": "ffmpegCommandEnsureAudioStream",
+      "version": "1.0.0",
+      "id": "AENS_01",
+      "position": {
+        "x": 400,
+        "y": 1500
+      },
+      "inputsDB": {
+        "audioCodec": "aac",
+        "audioChannels": "2",
+        "audioBitrate": "256",
+        "position": "first"
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Convert All Audio to AAC, Copy Subs",
+      "sourceRepo": "Community",
+      "pluginName": "ffmpegCommandCustomArguments",
+      "version": "1.0.0",
+      "id": "CARG_01",
+      "position": {
+        "x": 400,
+        "y": 1650
+      },
+      "inputsDB": {
+        "inputArguments": "",
+        "outputArguments": "-c:a aac -c:s copy"
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Set Container \u2014 MKV",
+      "sourceRepo": "Community",
+      "pluginName": "ffmpegCommandSetContainer",
+      "version": "1.0.0",
+      "id": "CONT_01",
+      "position": {
+        "x": 400,
+        "y": 1800
+      },
+      "inputsDB": {
+        "container": "mkv",
+        "forceConform": "true"
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Execute FFmpeg",
+      "sourceRepo": "Community",
+      "pluginName": "ffmpegCommandExecute",
+      "version": "1.0.0",
+      "id": "EXEC_01",
+      "position": {
+        "x": 400,
+        "y": 1950
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Encode Failed",
+      "sourceRepo": "Community",
+      "pluginName": "comment",
+      "version": "1.0.0",
+      "id": "EFAIL_01",
+      "position": {
+        "x": 750,
+        "y": 1950
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Verify Output File Size (Under 200% of original)",
+      "sourceRepo": "Community",
+      "pluginName": "runClassicTranscodePlugin",
+      "version": "2.0.0",
+      "id": "FSCK_01",
+      "position": {
+        "x": 400,
+        "y": 2100
+      },
+      "inputsDB": {
+        "pluginSourceId": "Community:Tdarr_Plugin_a9he_New_file_size_check",
+        "lowerBound": "0",
+        "upperBound": "200"
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "File Size Check Failed \u2014 Holding for Review",
+      "sourceRepo": "Community",
+      "pluginName": "comment",
+      "version": "1.0.0",
+      "id": "FAIL_01",
+      "position": {
+        "x": 750,
+        "y": 2100
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Replace Original File",
+      "sourceRepo": "Community",
+      "pluginName": "replaceOriginalFile",
+      "version": "1.0.0",
+      "id": "REPL_01",
+      "position": {
+        "x": 400,
+        "y": 2250
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Replace Failed \u2014 Move to Original Directory",
+      "sourceRepo": "Community",
+      "pluginName": "moveToOriginalDirectory",
+      "version": "1.0.0",
+      "id": "MOVF_01",
+      "position": {
+        "x": 750,
+        "y": 2250
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Delete Original After Move",
+      "sourceRepo": "Community",
+      "pluginName": "deleteFile",
+      "version": "1.0.0",
+      "id": "DELF_01",
+      "position": {
+        "x": 750,
+        "y": 2400
+      },
+      "inputsDB": {
+        "fileToDelete": "originalFile"
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Clear Error After Fallback Replace",
+      "sourceRepo": "Community",
+      "pluginName": "resetFlowError",
+      "version": "1.0.0",
+      "id": "RSEF_01",
+      "position": {
+        "x": 750,
+        "y": 2550
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Guard \u2014 Output Must Contain HEVC Video",
+      "sourceRepo": "Community",
+      "pluginName": "checkVideoCodec",
+      "version": "1.0.0",
+      "id": "VCHK_OUT",
+      "position": {
+        "x": 400,
+        "y": 2025
+      },
+      "inputsDB": {
+        "codec": "hevc"
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "FAIL \u2014 Encode Produced No Video Stream",
+      "sourceRepo": "Community",
+      "pluginName": "failFlow",
+      "version": "1.0.0",
+      "id": "FAILV_01",
+      "position": {
+        "x": 1050,
+        "y": 2025
+      },
+      "inputsDB": {
+        "errorText": "Output file has no HEVC video stream - encode produced an audio-only file. Original NOT replaced."
+      },
+      "fpEnabled": true
+    },
+    {
+      "name": "Remove Data & Attachment Streams (MKV incompatible)",
+      "sourceRepo": "Community",
+      "pluginName": "ffmpegCommandRemoveStreamByProperty",
+      "version": "1.0.0",
+      "id": "RSTR_DATA",
+      "position": {
+        "x": 600,
+        "y": 1725
+      },
+      "inputsDB": {
+        "codecType": "any",
+        "propertyToCheck": "codec_type",
+        "valuesToRemove": "data,attachment",
+        "condition": "includes"
+      },
+      "fpEnabled": true
+    }
+  ],
+  "flowEdges": [
+    {
+      "source": "INPUT_01",
+      "sourceHandle": "1",
+      "target": "CODEC_01",
+      "targetHandle": null,
+      "id": "e_input_codec"
+    },
+    {
+      "source": "CODEC_01",
+      "sourceHandle": "1",
+      "target": "CHRES_SKIP",
+      "targetHandle": null,
+      "id": "e_codec_chres"
+    },
+    {
+      "source": "CODEC_01",
+      "sourceHandle": "2",
+      "target": "START_01",
+      "targetHandle": null,
+      "id": "e_codec_start"
+    },
+    {
+      "source": "CHRES_SKIP",
+      "sourceHandle": "1",
+      "target": "BRATE_LOW",
+      "targetHandle": null,
+      "id": "e_chres1_blow"
+    },
+    {
+      "source": "CHRES_SKIP",
+      "sourceHandle": "2",
+      "target": "BRATE_LOW",
+      "targetHandle": null,
+      "id": "e_chres2_blow"
+    },
+    {
+      "source": "CHRES_SKIP",
+      "sourceHandle": "3",
+      "target": "BRATE_LOW",
+      "targetHandle": null,
+      "id": "e_chres3_blow"
+    },
+    {
+      "source": "CHRES_SKIP",
+      "sourceHandle": "4",
+      "target": "BRATE_MID",
+      "targetHandle": null,
+      "id": "e_chres4_bmid"
+    },
+    {
+      "source": "CHRES_SKIP",
+      "sourceHandle": "5",
+      "target": "START_01",
+      "targetHandle": null,
+      "id": "e_chres5_start"
+    },
+    {
+      "source": "CHRES_SKIP",
+      "sourceHandle": "6",
+      "target": "START_01",
+      "targetHandle": null,
+      "id": "e_chres6_start"
+    },
+    {
+      "source": "CHRES_SKIP",
+      "sourceHandle": "7",
+      "target": "START_01",
+      "targetHandle": null,
+      "id": "e_chres7_start"
+    },
+    {
+      "source": "CHRES_SKIP",
+      "sourceHandle": "8",
+      "target": "START_01",
+      "targetHandle": null,
+      "id": "e_chres8_start"
+    },
+    {
+      "source": "CHRES_SKIP",
+      "sourceHandle": "9",
+      "target": "START_01",
+      "targetHandle": null,
+      "id": "e_chres9_start"
+    },
+    {
+      "source": "BRATE_LOW",
+      "sourceHandle": "1",
+      "target": "SKIP_01",
+      "targetHandle": null,
+      "id": "e_blow_skip"
+    },
+    {
+      "source": "BRATE_LOW",
+      "sourceHandle": "2",
+      "target": "START_01",
+      "targetHandle": null,
+      "id": "e_blow_start"
+    },
+    {
+      "source": "BRATE_MID",
+      "sourceHandle": "1",
+      "target": "SKIP_01",
+      "targetHandle": null,
+      "id": "e_bmid_skip"
+    },
+    {
+      "source": "BRATE_MID",
+      "sourceHandle": "2",
+      "target": "START_01",
+      "targetHandle": null,
+      "id": "e_bmid_start"
+    },
+    {
+      "source": "START_01",
+      "sourceHandle": "1",
+      "target": "CHRES_ENC",
+      "targetHandle": null,
+      "id": "e_start_chres"
+    },
+    {
+      "source": "CHRES_ENC",
+      "sourceHandle": "1",
+      "target": "VENC_01",
+      "targetHandle": null,
+      "id": "e_chres1_venc"
+    },
+    {
+      "source": "CHRES_ENC",
+      "sourceHandle": "2",
+      "target": "VENC_01",
+      "targetHandle": null,
+      "id": "e_chres2_venc"
+    },
+    {
+      "source": "CHRES_ENC",
+      "sourceHandle": "3",
+      "target": "VENC_01",
+      "targetHandle": null,
+      "id": "e_chres3_venc"
+    },
+    {
+      "source": "CHRES_ENC",
+      "sourceHandle": "4",
+      "target": "VENC_01",
+      "targetHandle": null,
+      "id": "e_chres4_venc"
+    },
+    {
+      "source": "CHRES_ENC",
+      "sourceHandle": "9",
+      "target": "VENC_01",
+      "targetHandle": null,
+      "id": "e_chres9_venc"
+    },
+    {
+      "source": "CHRES_ENC",
+      "sourceHandle": "5",
+      "target": "SRES_01",
+      "targetHandle": null,
+      "id": "e_chres5_sres"
+    },
+    {
+      "source": "CHRES_ENC",
+      "sourceHandle": "6",
+      "target": "SRES_01",
+      "targetHandle": null,
+      "id": "e_chres6_sres"
+    },
+    {
+      "source": "CHRES_ENC",
+      "sourceHandle": "7",
+      "target": "SRES_01",
+      "targetHandle": null,
+      "id": "e_chres7_sres"
+    },
+    {
+      "source": "CHRES_ENC",
+      "sourceHandle": "8",
+      "target": "SRES_01",
+      "targetHandle": null,
+      "id": "e_chres8_sres"
+    },
+    {
+      "source": "SRES_01",
+      "sourceHandle": "1",
+      "target": "VENC_01",
+      "targetHandle": null,
+      "id": "e_sres_venc"
+    },
+    {
+      "source": "VENC_01",
+      "sourceHandle": "1",
+      "target": "BIT10_01",
+      "targetHandle": null,
+      "id": "e_venc_bit10"
+    },
+    {
+      "source": "BIT10_01",
+      "sourceHandle": "1",
+      "target": "X265_01",
+      "targetHandle": null,
+      "id": "e_bit10_x265"
+    },
+    {
+      "source": "X265_01",
+      "sourceHandle": "1",
+      "target": "RSTR_01",
+      "targetHandle": null,
+      "id": "e_x265_rstr"
+    },
+    {
+      "source": "RSTR_01",
+      "sourceHandle": "1",
+      "target": "RSTR_SUB",
+      "targetHandle": null,
+      "id": "e_rstr_rsub"
+    },
+    {
+      "source": "AENS_01",
+      "sourceHandle": "1",
+      "target": "CARG_01",
+      "targetHandle": null,
+      "id": "e_aens_carg"
+    },
+    {
+      "source": "CARG_01",
+      "sourceHandle": "1",
+      "target": "RSTR_DATA",
+      "targetHandle": null,
+      "id": "e_carg_rdata"
+    },
+    {
+      "source": "CONT_01",
+      "sourceHandle": "1",
+      "target": "EXEC_01",
+      "targetHandle": null,
+      "id": "e_cont_exec"
+    },
+    {
+      "source": "EXEC_01",
+      "sourceHandle": "1",
+      "target": "VCHK_OUT",
+      "targetHandle": null,
+      "id": "e_exec_vchk"
+    },
+    {
+      "source": "EXEC_01",
+      "sourceHandle": "err1",
+      "target": "EFAIL_01",
+      "targetHandle": null,
+      "id": "e_exec_efail"
+    },
+    {
+      "source": "FSCK_01",
+      "sourceHandle": "1",
+      "target": "FAIL_01",
+      "targetHandle": null,
+      "id": "e_fsck_fail"
+    },
+    {
+      "source": "FSCK_01",
+      "sourceHandle": "2",
+      "target": "REPL_01",
+      "targetHandle": null,
+      "id": "e_fsck_repl"
+    },
+    {
+      "source": "REPL_01",
+      "sourceHandle": "err1",
+      "target": "MOVF_01",
+      "targetHandle": null,
+      "id": "e_repl_movf"
+    },
+    {
+      "source": "MOVF_01",
+      "sourceHandle": "1",
+      "target": "DELF_01",
+      "targetHandle": null,
+      "id": "e_movf_delf"
+    },
+    {
+      "source": "DELF_01",
+      "sourceHandle": "1",
+      "target": "RSEF_01",
+      "targetHandle": null,
+      "id": "e_delf_rsef"
+    },
+    {
+      "source": "RSTR_SUB",
+      "sourceHandle": "1",
+      "target": "AENS_01",
+      "targetHandle": null,
+      "id": "e_rsub_aens"
+    },
+    {
+      "source": "VCHK_OUT",
+      "sourceHandle": "1",
+      "target": "FSCK_01",
+      "targetHandle": null,
+      "id": "e_vchk_fsck"
+    },
+    {
+      "source": "VCHK_OUT",
+      "sourceHandle": "2",
+      "target": "FAILV_01",
+      "targetHandle": null,
+      "id": "e_vchk_failv"
+    },
+    {
+      "source": "RSTR_DATA",
+      "sourceHandle": "1",
+      "target": "CONT_01",
+      "targetHandle": null,
+      "id": "e_rdata_cont"
+    }
+  ]
+}
