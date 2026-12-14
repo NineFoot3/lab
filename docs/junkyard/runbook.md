@@ -37,13 +37,15 @@ reboots.
 
 - 15, the Borg target: 15.1 to 15.3 done (pi4 moved 2026-12-11, its
   first nightly backup to junkyard 12-12). 15.4 (nuc, deck, desk,
-  techtop) steps 1 to 19 done 2026-12-13; 20 and 21 (the first nightly
-  backups) on 12-14.
-  15.5 (the accounts' homes out of the pool) written 2026-12-14.
+  techtop) done 2026-12-13 to 12-14 (first nightly backups to junkyard
+  12-14).
+  15.5 (the accounts' homes out of the pool) done 2026-12-14; its step 9
+  (the nightly runs' check) on 12-15.
 - 16, moving data from landfill: 16.1 (NFS mounts on the hosts), 16.2
   (the bulk copy, 12-11 to 12-13, 5.2 TiB, no errors) and 16.3 (catch-up
   and switch, under Docker) done 2026-12-13. 16.4 not written yet.
-- 17, the off-site copy of the Borg repos: written 2026-12-13.
+- 17, the off-site copy of the Borg repos: done 2026-12-13 to 12-14 (first
+  06:30 run 12-14).
 
 Not written yet: each gets its steps when it's next.
 
@@ -2037,22 +2039,25 @@ Outside 04:00 to 05:59 (the play refuses then).
    getent passwd borg-pi4
    ```
 5. **junkyard:** The repo folders are untouched. Expect all five
-   `/junk/backups/<host>/borg`:
+   `/junk/backups/<host>/borg`. (`sh -c`: the `*` must be expanded by root;
+   your own shell can't look inside the 0700 folders, so it would pass the
+   `*` through unexpanded and `ls` would find nothing.)
    ```
-   sudo ls -d /junk/backups/*/borg
+   sudo sh -c 'ls -d /junk/backups/*/borg'
    ```
 6. **pi4:** A backup by hand, the smallest repo (it stops and restarts
    pi4's labeled containers, as the nightly run does). Expect `0`:
    ```
    sudo /usr/local/bin/borg-backup.sh; echo $?
    ```
-7. **junkyard:** No denials from that login. Expect no output:
-   ```
-   sudo ausearch -m avc -ts recent | grep 'comm="sshd-session"'
-   ```
-8. **pi4:** The log. Expect the archive's stats and `Backup complete`:
+7. **pi4:** The log. Expect the archive's stats and `Backup complete`:
    ```
    sudo journalctl -t borg-backup --since -15min --no-pager
+   ```
+8. **junkyard:** No denials from that login. Within 10 minutes of step 6
+   (`recent` looks back 10 minutes). Expect no output:
+   ```
+   sudo ausearch -m avc -ts recent | grep 'comm="sshd-session"'
    ```
 9. **The next morning, junkyard:** The nightly backups logged no
    denials. Expect no output:
