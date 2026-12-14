@@ -439,7 +439,7 @@ except the tests and the re-bind.
 | Tang keys | nuc `/srv/tang` (`_tang`, 0440), backed up by nuc's Borg with the rest of `/srv` |
 | Binding | `/dev/nvme0n1p3`, its own LUKS keyslot, sss threshold 2: Tang AND TPM2 (PCR 7) |
 | Fallback | The LUKS passphrase (keyslot 0): Vaultwarden, paper, `vault_junkyard_luks_passphrase` |
-| Switch port | USW-16-PoE port 16, Port Mode **Edge** (set by hand in UniFi; STP stays on). Why: [design: Boot time](design.md#boot-time) |
+| Switch port | USW Flex 2.5G 5 (desk switch) port 2, 2.5 GbE, since 2026-12-14. STP off, Non-STP Loop Protection on (set by hand in UniFi). Before: USW-16-PoE port 16 (1 GbE) on Edge. Why: [design: Boot time](design.md#boot-time) |
 
 ### 6.1 Deploy
 

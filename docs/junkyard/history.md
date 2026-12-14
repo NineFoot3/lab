@@ -92,3 +92,14 @@ successful request, so the slow one never reached Tang. The switch port was
 still on Edge. Clevis's request has no timeout of its own, so one lost packet
 costs over 2 minutes. The three boots before unlocked at about 5 s. If it
 happens again: runbook Status, "Watch for".
+
+## 2026-12-14: 2.5 GbE
+
+junkyard's cable moved from the USW-16-PoE (port 16, 1 GbE, Edge) to the
+desk switch (USW Flex 2.5G 5, port 2; STP off, Non-STP Loop Protection on).
+The link came up at 2500 Mb/s with no errors in `ip -s link`, and junkyard
+showed up in UniFi about 3 s after it was plugged in. The rsync running
+on junkyard at the time (16.4, Emulation) carried on; the four NFS clients
+each sent "waiting on junkyard" during the swap and "recovered" after it,
+the first live test of those alerts. Unlock time on the new port: (to fill in
+after the next reboot).

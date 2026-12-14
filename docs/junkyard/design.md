@@ -146,8 +146,13 @@ measurements: [history](history.md), 2026-12-02.
   every boot.
 - Only set Edge on a port with one end device. Never on a port to another
   switch or an access point.
-- If junkyard moves to another switch port, set that port to Edge, or the
-  boot goes back to about 40 s. To check: `journalctl -b -o short-monotonic | grep -E 'enp2s0: Link is Up|Unlocked'`
+- If junkyard moves to another switch port, set that port the same way, or
+  the boot goes back to about 40 s.
+- Since 2026-12-14 junkyard is on the desk switch (USW Flex 2.5G 5), port 2,
+  at 2.5 GbE. That port has STP off with Non-STP Loop Protection on instead
+  of Edge: no listen-and-learn wait at all, and the loop protection still
+  shuts the port if a loop shows up on it. junkyard showed up in UniFi about
+  3 s after the cable went in. To check: `journalctl -b -o short-monotonic | grep -E 'enp2s0: Link is Up|Unlocked'`
   shows both times; they should be a couple of seconds apart.
 
 ### Drive names
