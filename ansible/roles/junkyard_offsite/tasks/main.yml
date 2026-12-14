@@ -1,0 +1,93 @@
+---
+# The off-site copy of the Borg repos (runbook section 17; design.md,
+# "Backing up junkyard itself"). The box's account, address and host key
+# come from lab-private.
+
+- name: The off-site box is set in lab-private
+  ansible.builtin.assert:
+    that:
+      - private_offsite_user is defined
+      - private_offsite_host is defined
+      - private_offsite_host_key is defined
+    fail_msg: >-
+      private_offsite_user, private_offsite_host and private_offsite_host_key
+      belong in lab-private (inventory/group_vars/all/private.yml).
+    quiet: true
+
+- name: rsync and the SSH client
+  ansible.builtin.dnf:
+    name: [rsync, openssh-clients]
+    state: present
+
+- name: Root's .ssh folder
+  ansible.builtin.file:
+    path: /root/.ssh
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# Made here, never copied off junkyard: retiring another machine's key on
+# the box never touches this one.
+- name: SSH key for the off-site box
+  community.crypto.openssh_keypair:
+    path: "{{ junkyard_offsite_key }}"
+    type: ed25519
+    comment: "junkyard offsite"
+    owner: root
+    group: root
+    mode: "0600"
+  register: junkyard_offsite_keypair
+
+# Pinned from lab-private (checked against the provider's published
+# fingerprint), not learned on first connect.
+- name: The box's host key (own known_hosts file, for this copy only)
+  ansible.builtin.copy:
+    dest: "{{ junkyard_offsite_known_hosts }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [{{ private_offsite_host }}]:{{ junkyard_offsite_port }} {{ private_offsite_host_key }}
+
+- name: Folder for the last-success stamp (junkyard-health reads it)
+  ansible.builtin.file:
+    path: "{{ junkyard_offsite_stamp | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# 0700: it names the box's account.
+- name: Off-site copy script
+  ansible.builtin.template:
+    src: junkyard-offsite.j2
+    dest: /usr/local/libexec/junkyard-offsite
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Off-site copy units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - junkyard-offsite.service
+    - junkyard-offsite.timer
+
+# (In --check on a first run the units don't exist yet: failures ignored
+# in check mode only.)
+- name: Off-site copy timer enabled and started
+  ansible.builtin.systemd:
+    name: junkyard-offsite.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: The key to add on the off-site box
+  ansible.builtin.debug:
+    msg: "{{ junkyard_offsite_keypair.public_key | default('(made on the real run)') }}"

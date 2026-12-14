@@ -14,6 +14,8 @@
 #      timer stopped sends nothing, so only junkyard can notice.
 #   4. The pool's fill: a notice (priority 0) at {{ junkyard_pool_notice }}%, priority 1 at
 #      {{ junkyard_pool_crit }}%. ZFS slows down as a pool fills; nothing else warns.
+#   5. The off-site copy: has it succeeded recently? Its timer stopping
+#      would be silent.
 # Each problem alerts once, then again only after it has cleared. The
 # record is in /run, so a problem still there after a reboot alerts again.
 set -u
@@ -83,6 +85,18 @@ if [ -n "$cap" ]; then
         elif [ "$cap" -le {{ junkyard_pool_notice | int - 3 }} ]; then
             cleared pool-notice
         fi
+    fi
+fi
+
+# 5. Off-site copy: the stamp a full successful run touches. Skipped until
+# the first one.
+stamp={{ junkyard_offsite_stamp }}
+if [ -e "$stamp" ]; then
+    if [ -n "$(find "$stamp" -mmin +{{ junkyard_offsite_stale_hours | int * 60 }})" ]; then
+        alert offsite 1 "junkyard: no off-site copy" \
+            "The Borg repos haven't reached the off-site box for over {{ junkyard_offsite_stale_hours }} hours. Check junkyard-offsite.timer and journalctl -u junkyard-offsite."
+    else
+        cleared offsite
     fi
 fi
 

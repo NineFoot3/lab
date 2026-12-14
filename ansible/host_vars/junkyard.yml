@@ -73,6 +73,10 @@ junkyard_borg_users:
 # made by junkyard_borg, filled by borg.yml (which reads this from here).
 junkyard_borg_keys_dir: /etc/ssh/lab-borg-keys
 
+# The off-site copy's last success (roles/junkyard_offsite writes it,
+# junkyard-health checks its age).
+junkyard_offsite_stamp: /var/lib/junkyard-offsite/last-ok
+
 # Every host that appears in some dataset's nfs: list.
 junkyard_nfs_clients: "{{ junkyard_datasets | selectattr('nfs', 'defined') | map(attribute='nfs') | flatten | unique | sort }}"
 

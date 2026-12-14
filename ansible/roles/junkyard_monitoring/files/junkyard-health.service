@@ -6,7 +6,7 @@
 # The hourly check: recent snapshots, drive temperatures (notice level).
 # TZ=UTC like sanoid.service: sanoid's snapshot names are in UTC.
 [Unit]
-Description=junkyard health check (snapshots, drive temperatures, Borg, pool fill)
+Description=junkyard health check (snapshots, drive temperatures, Borg, pool fill, off-site copy)
 OnFailure=junkyard-alert@%n.service
 After=zfs.target
 

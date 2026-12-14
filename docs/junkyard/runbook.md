@@ -36,11 +36,13 @@ reboots.
 **Next**
 
 - 15, the Borg target: 15.1 to 15.3 done (pi4 moved 2026-12-11, its
-  first nightly backup to junkyard 12-12). 15.4 (the other four) is next,
-  after section 16's bulk copy.
-- 16, moving data from landfill: 16.2, the bulk copy, done 2026-12-11 to
-  12-13 (5.2 TiB, no errors). 16.1 (NFS mounts on the hosts) and 16.3
-  written; 16.4 not written yet.
+  first nightly backup to junkyard 12-12). 15.4 (nuc, deck, desk,
+  techtop) steps 1 to 19 done 2026-12-13; 20 and 21 (the first nightly
+  backups) on 12-14.
+- 16, moving data from landfill: 16.1 (NFS mounts on the hosts), 16.2
+  (the bulk copy, 12-11 to 12-13, 5.2 TiB, no errors) and 16.3 (catch-up
+  and switch, under Docker) done 2026-12-13. 16.4 not written yet.
+- 17, the off-site copy of the Borg repos: written 2026-12-13.
 
 Not written yet: each gets its steps when it's next.
 
@@ -86,7 +88,8 @@ Not written yet: each gets its steps when it's next.
 13. [NFS over TLS](#13-nfs-over-tls)
 14. [Scrub and alerts](#14-scrub-and-alerts)
 15. [Borg target](#15-borg-target)
-16. [Moving data from landfill](#16-moving-data-from-landfill) (not written)
+16. [Moving data from landfill](#16-moving-data-from-landfill) (16.4 not written)
+17. [Off-site copy](#17-off-site-copy)
 
 Keeping it running (upgrades, re-binding, trouble, the NFS CA): [upkeep.md](upkeep.md).
 
@@ -2326,3 +2329,83 @@ Not written yet: Syncthing's folders to `junk/syncthing` (nuc), the
 `emulation` folder to `junk/games` (desk), Home Assistant's backups to
 `junk/homeassistant`, and the host folders to each host's `/srv` (pi4's
 `certs/`, techtop's `audiobookshelf_metadata/`, deck's Tdarr `flows/`).
+
+## 17. Off-site copy
+
+Every Borg repo in `/junk/backups` is copied to the off-site box daily at
+06:30, after the last client backup (05:20). It replaces landfill's
+weekly DSM task (disabled 2026-12-13, its key removed from the box the
+same day). Role `junkyard_offsite`; the box's account, address and host
+key are `private_offsite_*` in lab-private; design.md, "Backing up junkyard
+itself".
+
+The layout on the box is the same as landfill's (`<host>/borg`), and
+15.4 kept the file times, so the first run only sends what Borg wrote since
+landfill's last copy (2026-12-10) and deletes what it compacted away.
+
+1. **desk:** Dry run. Expect under `junkyard_offsite`: the key, the
+   known_hosts file, the stamp folder, the script, both units and the timer
+   (an error ignored in check mode: the unit doesn't exist yet), and the
+   last task showing `(made on the real run)`. Under `junkyard_monitoring`:
+   `junkyard-health` (check 5) and `junkyard-health.service` (its
+   Description). Nothing else:
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags offsite,monitoring --check --diff
+   ```
+2. **desk:** The real run. The last task, `The key to add on the off-site
+   box`, prints the public key (`ssh-ed25519 AAAA...`): copy it.
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags offsite,monitoring
+   ```
+3. **The box's web console:** Add the key to the sub-account, where
+   landfill's was.
+4. **junkyard:** Dry run of the copy. It uses the same key and pinned host
+   key as the timer, so this is also the login test. Expect, for each of
+   the five hosts, `--- <host> ---`, a few `<f+++++++++ <host>/borg/...`
+   lines (segments written since 12-10), maybe some `*deleting` lines
+   (segments Borg compacted), the stats, and no `ERROR`:
+   ```
+   sudo /usr/local/libexec/junkyard-offsite --dry-run --itemize-changes
+   ```
+   - `Permission denied (publickey)`: the key isn't on the box yet (step 3),
+     or the console hasn't applied it; wait a minute.
+   - `Host key verification failed`: the box answered with a key other
+     than the pinned one. Stop: compare its fingerprint with the one in
+     lab-private's comment before changing anything.
+5. **junkyard:** The real copy, run by its unit as the timer will
+   (SELinux confines a unit's rsync differently from one run by hand).
+   It returns when the copy is done:
+   ```
+   sudo systemctl start junkyard-offsite.service
+   ```
+6. **junkyard:** Its output. Expect each host's stats and `off-site copy
+   OK` at the end:
+   ```
+   sudo journalctl -u junkyard-offsite -b --no-pager
+   ```
+7. **junkyard:** No SELinux denials. Expect `<no matches>`:
+   ```
+   sudo ausearch -m avc -ts today -c rsync
+   ```
+8. **junkyard:** The same for ssh. Expect `<no matches>`:
+   ```
+   sudo ausearch -m avc -ts today -c ssh
+   ```
+9. **junkyard:** The stamp the health check reads. Expect a file with
+   step 5's time:
+   ```
+   ls -l /var/lib/junkyard-offsite/last-ok
+   ```
+10. **junkyard:** The timer. Expect `NEXT` at 06:30:
+    ```
+    systemctl list-timers junkyard-offsite.timer
+    ```
+11. **junkyard (the next morning):** The 06:30 run. Expect `off-site copy
+    OK`:
+    ```
+    sudo journalctl -u junkyard-offsite --since today --no-pager
+    ```
+
+A failed run alerts through `junkyard-alert@` (the journal has why: a
+locked repo, rsync's exit code). If runs stop happening at all, the hourly
+health check alerts once the last success is 36 hours old.

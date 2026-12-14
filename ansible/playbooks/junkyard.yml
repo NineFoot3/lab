@@ -8,7 +8,8 @@
 # zfs-dracut (releases the pool at shutdown), the pool's datasets with their
 # SELinux label and folder owners, the Borg target's accounts, snapshots
 # (sanoid), NFS exports, the scrub,
-# ZED and smartd alerts, the hourly health check, Cockpit,
+# ZED and smartd alerts, the hourly health check, the daily off-site copy
+# of the Borg repos, Cockpit,
 # node-exporter, firewalld.
 #
 #   labup junkyard --check --diff
@@ -81,5 +82,6 @@
     - { role: junkyard_sanoid, tags: [sanoid] }      # snapshots
     - { role: junkyard_nfs, tags: [nfs] }            # NFSv4 exports
     - { role: junkyard_monitoring, tags: [monitoring] }  # scrub, ZED, smartd, health check
+    - { role: junkyard_offsite, tags: [offsite] }    # daily copy of the Borg repos off-site
     - { role: junkyard_services, tags: [services] }  # Cockpit, node-exporter
     - { role: junkyard_firewall, tags: [firewall] }  # firewalld (last: SSH check after)

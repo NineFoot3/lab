@@ -31,3 +31,8 @@ junkyard_borg_stale_hours_by_host:
 # (decided 2026-12-13).
 junkyard_pool_notice: 70
 junkyard_pool_crit: 80
+
+# The off-site copy (junkyard_offsite) runs daily: alert when its last
+# success is older than this. A run that fails alerts by itself; this
+# catches one that stopped running at all.
+junkyard_offsite_stale_hours: 36

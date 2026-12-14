@@ -471,3 +471,35 @@ junkyard bit by bit. Once landfill is no longer used, pull both its drives,
 e-waste the failing one, put the other into junkyard, give it a full burn-in
 (runbook section 7), and only then make it the offline backup. Until then,
 landfill still holds the data.
+
+### Off-site copy of the Borg repos
+
+Decided 2026-12-13. landfill used to copy every host's Borg repo to an
+off-site box once a week (a DSM task). Since 15.4 the repos live on
+junkyard, so the copy moved here (role `junkyard_offsite`, runbook section
+17):
+
+- **Daily at 06:30**, not weekly: a lost junkyard would cost at most a day
+  of backups instead of up to a week. After the first run each night only
+  sends that night's new segments, and the box's traffic is free.
+- **Same script logic** as landfill's: each repo must look like a Borg repo
+  and be unlocked, or it's skipped and the run fails; `rsync
+  --delete-after --partial`; one `<host>/borg` folder each, the same layout
+  as before, so the move needed no full re-upload. The hosts come from
+  `junkyard_borg_users`, so a new Borg client is included by itself.
+- **Its own key, made on junkyard**, never copied off. landfill's key was
+  removed from the box rather than reused, so retiring one machine never
+  touches the other's access.
+- **The box's host key is pinned** from lab-private, checked against the
+  provider's published fingerprint, not trusted on first connect.
+- **The box's own snapshots** (weekly, ten kept, Friday afternoon) are the
+  protection against the copy itself: the key can delete, so a broken or
+  compromised junkyard could empty the mirror with `--delete-after`. The
+  snapshot time stays clear of the morning's backups and copy.
+- **Alerts:** a failed run alerts through `junkyard-alert@`; the hourly
+  health check alerts when the last success is over 36 hours old (a timer
+  that stopped).
+- **What's not covered yet:** the shared data (media, storage, syncthing
+  and the rest) has no copy outside junkyard. That's landfill's drive,
+  above.
+- The provider and account are only in lab-private.
