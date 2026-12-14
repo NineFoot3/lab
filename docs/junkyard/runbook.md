@@ -2196,7 +2196,9 @@ Two things stay on landfill for now: Audiobookshelf's metadata
    mountpoint /mnt
    ```
 2. **junkyard (in tmux):** Dry run. kiwix-server has been stopped since
-   16.2, so expect little or nothing:
+   16.2, so expect no output, which means junkyard already matches
+   (`--itemize-changes` prints one line per file it would copy or
+   delete, nothing otherwise):
    ```
    sudo rsync -rt --delete --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --dry-run --itemize-changes /mnt/kiwix/ /junk/kiwix/
    ```
@@ -2295,14 +2297,21 @@ Two things stay on landfill for now: Audiobookshelf's metadata
 
 #### storage
 
-1. **junkyard (in tmux):** Dry run, one folder at a time (`os store` and
-   `software store` the same way). No trailing `/` on the source: the folder
-   itself is copied into `/junk/storage/`:
+1. **junkyard (in tmux):** Dry run of the three folders. No trailing `/`
+   on a source: the folder itself is copied into `/junk/storage/`, and
+   `--delete` only acts inside it. The quotes keep a name with a space as
+   one argument (a `\ ` escape does the same):
    ```
    sudo rsync -rt --delete --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --dry-run --itemize-changes /mnt/archive_work_through /junk/storage/
+   sudo rsync -rt --delete --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --dry-run --itemize-changes "/mnt/os store" /junk/storage/
+   sudo rsync -rt --delete --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --dry-run --itemize-changes "/mnt/software store" /junk/storage/
    ```
-2. **junkyard (in tmux):** The same three without `--dry-run
-   --itemize-changes`, with `--stats`.
+2. **junkyard (in tmux):** The catch-up of the three:
+   ```
+   sudo rsync -rt --delete --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --stats /mnt/archive_work_through /junk/storage/
+   sudo rsync -rt --delete --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --stats "/mnt/os store" /junk/storage/
+   sudo rsync -rt --delete --chown=1000:1000 --chmod=D0755,F0644 --exclude=.DS_Store --stats "/mnt/software store" /junk/storage/
+   ```
 
 When kiwix, media, bittorrent and storage are all done:
 
