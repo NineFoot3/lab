@@ -528,8 +528,11 @@ folders with no purpose.
   macbook's Finder mounts.
 - The emulation folders to `junk/emulation` (`junk/syncthing` stays empty:
   decided 2026-12-14).
-- `junk/tdarr`: Tdarr's `/temp` may move to local storage instead (lab to-do:
-  look at how the flows use it first). Not created until that's settled.
+- Tdarr's `/temp` (the transcode cache): a folder in `junk/media`,
+  `tdarr_cache`, not its own dataset (decided 2026-12-14), so the node's
+  final move into the library is a rename on junkyard, not a copy over the
+  network; junkyard's drives take the writes, not desk's SSDs. Details:
+  `docs/tdarr/README.md`.
 
 ## Backing up junkyard itself
 
@@ -538,6 +541,13 @@ junkyard bit by bit. Once landfill is no longer used, pull both its drives,
 e-waste the failing one, put the other into junkyard, give it a full burn-in
 (runbook section 7), and only then make it the offline backup. Until then,
 landfill still holds the data.
+
+landfill's 4 TB USB drive (`/volumeUSB1/usbshare`), checked 2026-12-14:
+nothing on it is worth keeping. It held DSM's own files (keystore, log
+archive), Hyper Backup sets (only DSM can read them), the original Xbox
+collection (already in `junk/emulation`) and an OS image store (already on
+junkyard, same files). It's wiped with landfill and free for reuse, for
+example as a second offline copy.
 
 ### Off-site copy of the Borg repos
 
