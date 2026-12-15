@@ -101,5 +101,10 @@ The link came up at 2500 Mb/s with no errors in `ip -s link`, and junkyard
 showed up in UniFi about 3 s after it was plugged in. The rsync running
 on junkyard at the time (16.4, Emulation) carried on; the four NFS clients
 each sent "waiting on junkyard" during the swap and "recovered" after it,
-the first live test of those alerts. Unlock time on the new port: (to fill in
-after the next reboot).
+the first live test of those alerts.
+
+The first boot on the new port, the same evening: link up at 4.8 s (at
+2.5 Gbps), the boot disk unlocked at 5.8 s, so Clevis reached Tang 1.0 s
+after link-up (1.5 s on the old port on Edge). initrd 8.8 s, userspace
+14.8 s, 45.3 s in all, 18.4 s of it the firmware. The ARC limit held
+(`zfs_arc_max` 8589934592; runbook 18 step 7).

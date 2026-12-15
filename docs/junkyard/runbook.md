@@ -44,13 +44,15 @@ reboots.
 - 16, moving data from landfill: 16.1 (NFS mounts on the hosts), 16.2
   (the bulk copy, 12-11 to 12-13, 5.2 TiB, no errors) and 16.3 (catch-up
   and switch, under Docker) done 2026-12-13. 16.4: Audiobookshelf's
-  metadata and the homeassistant rename done 2026-12-14; `emulation` and
-  HA's backups (steps 1 to 9, and landfill's
-  entry removed from HA) done 2026-12-14; its step 10 on 12-15.
+  metadata and the homeassistant rename done 2026-12-14; `emulation`
+  (1.52 TB library copied in 4 h 52 min) done 2026-12-14; HA's backups
+  (steps 1 to 9, and landfill's entry removed from HA) done 2026-12-14,
+  its step 10 on 12-15.
 - 17, the off-site copy of the Borg repos: done 2026-12-13 to 12-14 (first
   06:30 run 12-14).
+  17.1 (Home Assistant's tarballs too) done 2026-12-14.
 - 18, the ZFS ARC limit: done 2026-12-14 (8 GiB, on trial until about
-  12-21); step 7 at the next reboot.
+  12-21); step 7 done at the 12-14 evening reboot.
 
 Not written yet: each gets its steps when it's next.
 
@@ -2797,7 +2799,8 @@ health check alerts once the last success is 36 hours old.
 
 ### 17.1 Home Assistant's backups too
 
-Added 2026-12-14, after 16.4's "Home Assistant's backups": the same run
+Added 2026-12-14, after 16.4's "Home Assistant's backups" (done the same
+evening, all 9 tarballs on the box): the same run
 also sends HA's tarballs from `/junk/backups/homeassistant` to
 `homeassistant/` on the box, beside `borg-mirror/`, not in it. Each
 tarball's `backup.json` must say it's encrypted, or none are sent and the
