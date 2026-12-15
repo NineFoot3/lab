@@ -21,7 +21,8 @@ reboots.
 **Done**
 
 - 1 to 5, the base system: 2026-12-01.
-- 6, network-bound unlock: 2026-12-02. Its Tang-down test (6.3) hasn't been run.
+- 6, network-bound unlock: 2026-12-02. 6.3 (Tang down) and 6.4 (kdump)
+  tested 2026-12-14; 6.5 (Clevis's curl timeout) 2026-12-15.
 - 7, burn-in: 2026-12 (7.4 skipped: 7.2 and 7.3 were clean).
 - 8, LUKS2 on the data drives: 2026-12-08.
 - 9, the pool: 2026-12-08.
@@ -32,32 +33,27 @@ reboots.
   run was 12-10, before section 13).
 - 13, NFS over TLS: 2026-12-10.
 - 14, scrub and alerts: 2026-12-10.
+- 15, the Borg target: pi4 moved 2026-12-11 (first nightly backup to
+  junkyard 12-12); nuc, deck, desk and techtop 12-13 to 12-14 (15.4).
+  15.5 (the accounts' homes out of the pool) 2026-12-14, its nightly check
+  12-15.
+- 16, moving data from landfill: 16.1 to 16.3 (NFS mounts, the bulk copy
+  of 5.2 TiB, catch-up and switch under Docker) 2026-12-11 to 12-13; 16.4
+  (Audiobookshelf's metadata, emulation, HA's backups) 2026-12-14 to 12-15.
+- 17, the off-site copy: 2026-12-13 to 12-14 (first 06:30 run 12-14);
+  17.1 (HA's tarballs) 2026-12-14, first 06:30 run with them 12-15.
+- 18, the ZFS ARC limit: 2026-12-14 (8 GiB, on trial until about 12-21).
+- 19, Samba for the macbook: 2026-12-15 (tested over WireGuard).
 
 **Next**
 
-- 15, the Borg target: 15.1 to 15.3 done (pi4 moved 2026-12-11, its
-  first nightly backup to junkyard 12-12). 15.4 (nuc, deck, desk,
-  techtop) done 2026-12-13 to 12-14 (first nightly backups to junkyard
-  12-14).
-  15.5 (the accounts' homes out of the pool) done 2026-12-14; its step 9
-  (the nightly runs' check: no denials) done 2026-12-15.
-- 16, moving data from landfill: 16.1 (NFS mounts on the hosts), 16.2
-  (the bulk copy, 12-11 to 12-13, 5.2 TiB, no errors) and 16.3 (catch-up
-  and switch, under Docker) done 2026-12-13. 16.4: Audiobookshelf's
-  metadata and the homeassistant rename done 2026-12-14; `emulation`
-  (1.52 TB library copied in 4 h 52 min) done 2026-12-14; HA's backups
-  (steps 1 to 9, and landfill's entry removed from HA) done 2026-12-14,
-  step 10 (the 04:52 automatic backup on junkyard) done 2026-12-15.
-- 17, the off-site copy of the Borg repos: done 2026-12-13 to 12-14 (first
-  06:30 run 12-14).
-  17.1 (Home Assistant's tarballs too) done 2026-12-14; the first 06:30
-  run with them OK on 12-15.
-- 18, the ZFS ARC limit: done 2026-12-14 (8 GiB, on trial until about
-  12-21); step 7 done at the 12-14 evening reboot.
-- 19, Samba for the macbook: done 2026-12-15 (tested over WireGuard).
+- 18's trial check, about 2026-12-21: the ARC hit rate at 8 GiB
+  (design.md, "ARC").
 
 Not written yet: each gets its steps when it's next.
 
+- Retiring landfill: its CIFS lines and credentials out of `shares.yml`,
+  landfill out of the share health check, then its drives.
 - Later: [backing up junkyard itself](design.md#backing-up-junkyard-itself).
 
 **Known gaps**
@@ -96,9 +92,10 @@ Not written yet: each gets its steps when it's next.
 13. [NFS over TLS](#13-nfs-over-tls)
 14. [Scrub and alerts](#14-scrub-and-alerts)
 15. [Borg target](#15-borg-target)
-16. [Moving data from landfill](#16-moving-data-from-landfill) (16.4 partly written)
+16. [Moving data from landfill](#16-moving-data-from-landfill)
 17. [Off-site copy](#17-off-site-copy)
 18. [ZFS ARC limit](#18-zfs-arc-limit)
+19. [Samba for the macbook](#19-samba-for-the-macbook)
 
 Keeping it running (upgrades, re-binding, trouble, the NFS CA): [upkeep.md](upkeep.md).
 
