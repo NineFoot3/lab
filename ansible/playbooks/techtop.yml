@@ -296,20 +296,6 @@
         restart_policy: unless-stopped
         state: started
 
-    # The YouTube experiment is over (2026-12-14): pinchflat and its data go.
-    # Both tasks can be deleted once they've run.
-    - name: pinchflat (removed)
-      community.docker.docker_container:
-        name: pinchflat
-        state: absent
-
-    - name: pinchflat's data (removed)
-      ansible.builtin.file:
-        path: /srv/containers/pinchflat
-        state: absent
-      become: true  # its database files aren't richard's
-      tags: [needs_sudo]
-
     - name: smartctl-exporter
       community.docker.docker_container:
         name: smartctl-exporter

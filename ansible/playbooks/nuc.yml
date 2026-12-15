@@ -293,21 +293,6 @@
         state: started
       no_log: true
 
-    # Actual Budget and Vikunja, unused for months, removed 2026-12-14 with
-    # their data (Borg still has it until it ages out). These tasks can be
-    # deleted once they've run.
-    - name: actualbudget and vikunja (removed)
-      community.docker.docker_container:
-        name: "{{ item }}"
-        state: absent
-      loop: [actualbudget, vikunja]
-
-    - name: actualbudget's and vikunja's data (removed)
-      ansible.builtin.file:
-        path: "/srv/containers/{{ item }}"
-        state: absent
-      loop: [actualbudget, vikunja]
-
     - name: beaverhabits
       community.docker.docker_container:
         name: beaverhabits
