@@ -108,3 +108,34 @@ The first boot on the new port, the same evening: link up at 4.8 s (at
 after link-up (1.5 s on the old port on Edge). initrd 8.8 s, userspace
 14.8 s, 45.3 s in all, 18.4 s of it the firmware. The ARC limit held
 (`zfs_arc_max` 8589934592; runbook 18 step 7).
+
+## 2026-12-14: Tang down and kdump tests
+
+Runbook 6.3: Tang stopped on nuc, junkyard rebooted and sat at the
+passphrase prompt for over 10 minutes; under 5 s after `tangd.socket`
+started, Clevis unlocked by itself (nuc logged the request at 23:43:08).
+
+Runbook 6.4: `kdumpctl test` crashed it at 23:47:18. The crash kernel wrote
+a 1.4 GB vmcore to `/var/crash` on the encrypted root and rebooted, the next
+boot starting at 23:47:37. It made no request to Tang, and its log has no
+`systemd-cryptsetup` line, so how it opened the root is unclear; but it
+needed no help.
+
+## 2026-12-14: Slow unlock again
+
+The normal boot after the kdump test. Clevis's five tries before the link
+was up failed at once (normal); link up at 4.9 s; then nothing until the
+passphrase was typed at 90 s. nuc logged no request after 23:43:08 (the
+Tang-down test), so the request after link-up never
+reached Tang. Same pattern as 2026-12-09 (136 s then, which fits TCP's six
+SYN retries, about 127 s, before curl gives up and Clevis tries again).
+Clevis's tang pin runs `curl` with no timeout.
+
+## 2026-12-15: Clevis's curl timeout
+
+`nbde.yml` now gives Clevis's curl a 5 s connect timeout (runbook 6.5). The
+test dropped junkyard's packets to Tang on nuc during a reboot (the lost
+request of 12-09 and 12-14, made on purpose): the prompt stayed while they
+were dropped, and junkyard unlocked within seconds of the rule's removal,
+not after TCP's two minutes. A plain reboot afterwards unlocked as usual.
+

@@ -58,13 +58,6 @@ Not written yet: each gets its steps when it's next.
 
 - Later: Samba for the macbook; [backing up junkyard itself](design.md#backing-up-junkyard-itself).
 
-**Tests not run yet**
-
-- 6.3, Tang down at boot.
-- kdump with the encrypted root. No steps yet: crash it on purpose
-  (`echo c > /proc/sysrq-trigger`), then check a dump lands in `/var/crash`
-  and the box reboots by itself.
-
 **Known gaps**
 
 - **A rebuild stops at section 4.** The play refuses to run without the
@@ -76,10 +69,13 @@ Not written yet: each gets its steps when it's next.
 
 **Watch for**
 
-- A slow unlock (2026-12-09, [history](history.md#2026-12-09-slow-unlock)). If
-  the boot disk takes minutes to unlock again: on nuc, run
-  `sudo tcpdump -ni any port 7500` during the reboot. It shows whether
-  Clevis's request reaches nuc at all.
+- A slow unlock: twice now (2026-12-09 and 2026-12-14, [history](history.md#2026-12-14-slow-unlock-again)).
+  Clevis's first request after link-up gets no answer and, with no timeout
+  of its own, waits out TCP's retries (about 2 min) before trying again. On
+  12-14 nuc logged no request at all. Since 6.5 (curl timeout) a lost
+  request costs about 5 s, not 2 minutes. Why it's lost is still open: on
+  nuc, `sudo tcpdump -ni any port 7500` during a reboot shows whether the
+  first request arrives.
 
 ## Contents
 
@@ -491,7 +487,10 @@ except the tests and the re-bind.
 
 ### 6.3 Test: Tang down
 
-**Not run yet.**
+**Done 2026-12-14:** Tang stayed down over 10 minutes with the prompt up;
+under 5 s after `tangd.socket` started, Clevis unlocked by itself. Clevis
+keeps retrying: a nuc that comes up after junkyard needs no trip to the
+console.
 
 What happens when nuc is down while junkyard boots (after a power cut, nuc
 may come up later than junkyard).
@@ -514,8 +513,127 @@ may come up later than junkyard).
    ```
    ssh junkyard true
    ```
+7. **junkyard:** When it unlocked. Expect `Unlocked` about as long after
+   `Link is Up` as Tang was down (minutes, not the usual second):
+   ```
+   sudo journalctl -b -o short-monotonic | grep -E 'enp2s0: Link is Up|Unlocked'
+   ```
 
 **Done when:** you know which way step 5 went, and junkyard is up.
+
+### 6.4 Test: kdump
+
+**Done 2026-12-14:** passed. The crash kernel saved a 1.4 GB vmcore to
+`/var/crash` and rebooted by itself, 19 s from crash to the next boot, with
+no prompt and no request to Tang. How it opened the encrypted root isn't in
+its log (no `systemd-cryptsetup` line). The passphrase prompt that came up
+afterwards was the normal boot's (Clevis's stall, Status "Watch for"), not
+the crash kernel's.
+
+kdump keeps a second kernel loaded (256 MB reserved, `crashkernel=` from
+the installer); on a crash it boots that kernel, which saves the memory of
+the crashed one to `/var/crash` and reboots. `/var/crash` is on the
+encrypted root, so the crash kernel has to unlock it. kdump-utils (1.0.61)
+can, but only with the root's LUKS key handed over when kdump starts, and
+on 2026-12-14 none was (`/sys/kernel/config/crash_dm_crypt_keys/count` is
+0). Whether the crash kernel then asks for the passphrase, unlocks through
+Clevis, or gives up is what this finds out. Have the console in front of
+you; outside 04:00 to 06:59.
+
+1. **junkyard:** kdump is armed. Expect `Kdump is operational`:
+   ```
+   sudo kdumpctl status
+   ```
+2. **junkyard:** Crash it. It asks to confirm; answer `y`. The SSH session
+   dies:
+   ```
+   sudo kdumpctl test
+   ```
+3. **junkyard (console):** Watch, don't type for two minutes. One of:
+   - the crash kernel saves the dump (lines about `makedumpfile`, `saving
+     vmcore`) and reboots by itself, then the normal boot unlocks as usual;
+   - a passphrase prompt: wait the two minutes (it may be Clevis's, and go
+     away), then type the passphrase. Write down which;
+   - it stops with nothing to do: power it off and on.
+4. **desk:** Check it's up:
+   ```
+   ssh junkyard true
+   ```
+5. **junkyard:** The result kdump recorded. Expect `Kdump is operational`
+   and the last test's result (`success` or `fail`):
+   ```
+   sudo kdumpctl status
+   ```
+6. **junkyard:** The dump. Expect one folder named by address and time,
+   with `vmcore` and `vmcore-dmesg.txt`:
+   ```
+   sudo ls -la /var/crash/*/
+   ```
+7. **junkyard:** The crash kernel's own log, if a dump is there. Expect
+   the `sysrq: Trigger a crash` line near the end:
+   ```
+   sudo sh -c 'tail -20 /var/crash/*/vmcore-dmesg.txt'
+   ```
+
+**Done when:** you know which way step 3 went. A test dump is only a test:
+delete it after (`sudo sh -c 'rm -rf /var/crash/*'`). If it needed the
+passphrase or failed, the fix comes next (likely `kdumpctl setup-crypttab`,
+which hands the key over at boot; it edits `/etc/crypttab`, so it goes
+through the play).
+
+### 6.5 Clevis's curl timeout, and a test
+
+**Done 2026-12-15:** with Tang's packets dropped, the prompt stayed; it
+unlocked within seconds of the rule's removal. A plain reboot after that
+unlocked as usual.
+
+Added 2026-12-14 after the second slow unlock (Status, "Watch for"):
+Clevis's curl now gives up after 5 s (`/etc/lab-clevis-curl/.curlrc`, read
+through `CURL_HOME` set in a drop-in for `clevis-luks-askpass.service`, both
+copied into the initramfs by `nbde.yml`). The test drops junkyard's packets
+to Tang on nuc, so a request is lost the way it was at those boots (no
+answer at all, unlike 6.3's stopped socket, which refuses at once). Keep a
+terminal open on nuc and have junkyard's console in front of you.
+
+1. **desk:** Dry run. Expect on junkyard: `lab-clevis.conf` (the
+   `install_items` line), the curl folder, `.curlrc`, the drop-in folder and
+   drop-in, and the systemd reload; nothing on nuc:
+   ```
+   ansible-playbook playbooks/nbde.yml --check --diff
+   ```
+2. **desk:** The real run. Expect `Rebuild every initramfs` changed and the
+   initramfs check passing:
+   ```
+   ansible-playbook playbooks/nbde.yml
+   ```
+3. **nuc:** Drop junkyard's packets to Tang (not saved: gone at nuc's next
+   reboot, and removed in step 7):
+   ```
+   sudo iptables -I INPUT -s <junkyard IP> -p tcp --dport 7500 -j DROP
+   ```
+4. **junkyard:** Reboot:
+   ```
+   sudo systemctl reboot
+   ```
+5. **junkyard (console):** Expect the passphrase prompt to stay. Wait one
+   minute, don't type.
+6. **nuc:** Note the time:
+   ```
+   date
+   ```
+7. **nuc:** Let the packets through again:
+   ```
+   sudo iptables -D INPUT -s <junkyard IP> -p tcp --dport 7500 -j DROP
+   ```
+8. **junkyard (console):** Expect the prompt to go away within about 5 s
+   (before the fix: up to about 2 minutes).
+9. **junkyard:** The tries while Tang was blocked, one about every 5 s
+   (`Error communicating`), then `Unlocked` soon after step 6's time:
+   ```
+   sudo journalctl -b -o short-iso --no-pager | grep -E 'Error communicating|Unlocked'
+   ```
+
+**Done when:** step 8 took seconds, not minutes.
 
 ## 7. Data drives: install and burn-in
 
