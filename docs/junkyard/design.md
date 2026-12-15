@@ -566,6 +566,15 @@ junkyard, so the copy moved here (role `junkyard_offsite`, runbook section
 - **Alerts:** a failed run alerts through `junkyard-alert@`; the hourly
   health check alerts when the last success is over 36 hours old (a timer
   that stopped).
+- **Home Assistant's backups too** (added 2026-12-14): HA's own tarballs
+  from `junk/backups/homeassistant` go to their own `homeassistant/` folder
+  on the box, beside the Borg mirror, never inside it (it holds only Borg
+  repos). They're encrypted by HA, not Borg, so the script checks each one
+  first: its `backup.json` must say `"protected": true`, or none are sent
+  and the run fails. That `backup.json` itself is HA's unencrypted
+  metadata (backup name, date, HA version, add-on names); the configuration
+  and data are inside the encrypted parts. HA keeps three automatic
+  backups and `--delete-after` follows it; history is the box's snapshots.
 - **What's not covered yet:** the shared data (media, storage, syncthing
   and the rest) has no copy outside junkyard. That's landfill's drive,
   above.

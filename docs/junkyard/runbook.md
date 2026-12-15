@@ -2795,6 +2795,46 @@ A failed run alerts through `junkyard-alert@` (the journal has why: a
 locked repo, rsync's exit code). If runs stop happening at all, the hourly
 health check alerts once the last success is 36 hours old.
 
+### 17.1 Home Assistant's backups too
+
+Added 2026-12-14, after 16.4's "Home Assistant's backups": the same run
+also sends HA's tarballs from `/junk/backups/homeassistant` to
+`homeassistant/` on the box, beside `borg-mirror/`, not in it. Each
+tarball's `backup.json` must say it's encrypted, or none are sent and the
+run fails (design.md, "Off-site copy of the Borg repos"). About 120 MB a
+day. Outside 06:30 (the timer's run) and 04:00 to 05:59.
+
+1. **desk:** Dry run. Expect one change, the script
+   (`/usr/local/libexec/junkyard-offsite`): the new comment lines at the
+   top and the new `# Home Assistant` part before the end. (The diff shows
+   the box's account and host: it's your terminal, not a file.)
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags offsite --check --diff
+   ```
+2. **desk:** The real run:
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags offsite
+   ```
+3. **junkyard:** Dry run of the copy. Expect the five hosts as before, then
+   `--- homeassistant ---` with one `<f+++++++++` line per tarball (the
+   folder is new on the box), and no `ERROR`:
+   ```
+   sudo /usr/local/libexec/junkyard-offsite --dry-run --itemize-changes
+   ```
+4. **junkyard:** The real copy, by its unit:
+   ```
+   sudo systemctl start junkyard-offsite.service
+   ```
+5. **junkyard:** Expect the `homeassistant` stats and `off-site copy OK`:
+   ```
+   sudo journalctl -u junkyard-offsite --since '-15min' --no-pager
+   ```
+6. **junkyard:** The box has them. Expect the tarballs, same names and
+   sizes as on junkyard:
+   ```
+   sudo sftp -P 23 -i /root/.ssh/offsite -o UserKnownHostsFile=/root/.ssh/offsite.known_hosts <box account>@<box host> <<< 'ls -l homeassistant'
+   ```
+
 ## 18. ZFS ARC limit
 
 The ARC (ZFS's read cache in RAM) is capped at 8 GiB, on trial, instead of

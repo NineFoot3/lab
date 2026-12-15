@@ -12,6 +12,11 @@
 # so whatever Borg pruned here goes there too; the box's own snapshots are
 # what protects against that.
 #
+# Then Home Assistant's backup tarballs, to {{ junkyard_offsite_ha_path }}/ beside it (not
+# Borg, so not in {{ junkyard_offsite_path }}/). HA encrypts them itself; if any tarball
+# doesn't say so (or can't be read, as while HA is still writing one), none
+# are sent and the run fails.
+#
 # By hand, extra arguments go to rsync. A dry run:
 #   sudo /usr/local/libexec/junkyard-offsite --dry-run --itemize-changes
 # Only a full run without arguments writes the stamp the health check reads.
@@ -58,6 +63,45 @@ for h in {{ junkyard_borg_users | sort | join(' ') }}; do
         fail=1
     fi
 done
+
+# Home Assistant: only *.tar files, each checked first.
+ha_src=/{{ junkyard_pool }}/{{ junkyard_offsite_ha_dataset }}
+ha_dest="{{ private_offsite_user }}@{{ private_offsite_host }}:{{ junkyard_offsite_ha_path }}/"
+echo "--- homeassistant ---"
+ha_ok=1
+shopt -s nullglob
+ha_tars=("$ha_src"/*.tar)
+shopt -u nullglob
+if [ -z "${ha_tars[0]+set}" ]; then
+    echo "ERROR: no tarballs in $ha_src"
+    ha_ok=0
+fi
+for t in "${ha_tars[@]}"; do
+    # backup.json is HA's own metadata, unencrypted, at the end of the tar.
+    if ! python3 -I - "$t" <<'PY'
+import json, sys, tarfile
+with tarfile.open(sys.argv[1]) as tf:
+    m = next(x for x in tf.getmembers() if x.name.lstrip("./") == "backup.json")
+    sys.exit(0 if json.load(tf.extractfile(m)).get("protected") is True else 1)
+PY
+    then
+        echo "ERROR: $t is not an encrypted HA backup (or unreadable)"
+        ha_ok=0
+    fi
+done
+if [ "$ha_ok" -eq 1 ]; then
+    rsync -rlt -h --partial --delete-after --no-compress --timeout=300 --stats \
+        --include='*.tar' --exclude='*' \
+        -e "$ssh_cmd" "$@" "$ha_src/" "$ha_dest"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "ERROR: rsync for homeassistant exited with code $rc"
+        fail=1
+    fi
+else
+    echo "ERROR: homeassistant not sent"
+    fail=1
+fi
 
 if [ "$fail" -ne 0 ]; then
     echo "=== $(date '+%F %T') off-site copy finished WITH ERRORS ==="

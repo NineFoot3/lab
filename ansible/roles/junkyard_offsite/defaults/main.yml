@@ -7,6 +7,13 @@
 # Each repo lands at <path>/<host>/borg/ on the box. The same layout the
 # box had from landfill, so junkyard's first run only sends what changed.
 junkyard_offsite_path: borg-mirror
+
+# Home Assistant's backup tarballs (made by HA, encrypted by HA), from
+# /<pool>/<junkyard_offsite_ha_dataset>, land in their own folder beside
+# borg-mirror, not in it. Each must say it's encrypted ("protected" in its
+# backup.json) or none are sent.
+junkyard_offsite_ha_dataset: backups/homeassistant
+junkyard_offsite_ha_path: homeassistant
 junkyard_offsite_port: 23
 
 # Root's key for the box, made on junkyard by this role and never copied
