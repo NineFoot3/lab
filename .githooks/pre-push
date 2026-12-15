@@ -23,6 +23,11 @@
 #      a commit already on Forgejo (Renovate's, say) is still new to GitHub.
 #      Checks: gitleaks, plus the private-strings list against the full tree,
 #      file paths, author/committer and message.
+#      One exception: an author or committer email that is exactly an entry of
+#      ~/.config/git/private-strings-allow (optional; dotfiles-private) passes
+#      the list check (the GitHub noreply address, which holds the username).
+#      Only the email lines, only the whole address: the same text anywhere
+#      else (contents, paths, names, message) still blocks.
 # A push needs gitleaks, ~/.config/git/private-strings and
 # .githooks/public-root; if any is missing it is BLOCKED (pre-commit only
 # warns; a push is what leaves the machine). Reports never include the
@@ -80,6 +85,20 @@ fi
 if [ ! -s "$patterns" ]; then
   echo "pre-push: BLOCKED: $shown has no entries." >&2
   exit 1
+fi
+
+# Allowed commit emails (optional): exact addresses, one per line. Missing =
+# none allowed; there but unreadable = block.
+allow="${XDG_CONFIG_HOME:-$HOME/.config}/git/private-strings-allow"
+allowed="$tmp/allowed"
+: > "$allowed"
+if [ -e "$allow" ]; then
+  if [ ! -r "$allow" ]; then
+    echo "pre-push: BLOCKED: could not read the allowed-emails file next to $shown." >&2
+    exit 1
+  fi
+  grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$allow" \
+    | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]' > "$allowed"
 fi
 
 # The pinned public root lives next to this hook (written once, right after the
@@ -196,7 +215,12 @@ while read -r lref lsha rref rsha; do
     fi
 
     if git log -1 --format='%an%n%ae%n%cn%n%ce%n%B' "$c" > "$scratch"; then
-      grep -i -F -f "$patterns" "$scratch" > "$matches"
+      # Lines 2 and 4 are the emails: an exactly allowed one is blanked first.
+      # (FILENAME, not NR == FNR: the allowed file may be empty.)
+      awk 'FILENAME == ARGV[1] { ok[$0] = 1; next }
+           (FNR == 2 || FNR == 4) && (tolower($0) in ok) { print ""; next }
+           { print }' "$allowed" "$scratch" > "$scratch.m"
+      grep -i -F -f "$patterns" "$scratch.m" > "$matches"
       rc=$?
       # Never show the text here: it would be a name, email or message line.
       case $rc in

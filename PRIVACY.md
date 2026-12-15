@@ -17,7 +17,7 @@ strings in `~/.config/git/private-strings`, which comes from another private rep
 | Hook | Blocks |
 |------|--------|
 | `pre-commit` | Secrets (gitleaks), and any listed string in the staged files or their paths. If the list is missing, it warns and skips that check. |
-| `pre-push` | For every remote: a branch pushed under a different name; any history that doesn't start at the pinned fresh-start commit; any new commit that fails gitleaks or the list (contents, paths, author, messages). If gitleaks, the list or the pinned root is missing, it blocks. |
+| `pre-push` | For every remote: a branch pushed under a different name; any history that doesn't start at the pinned fresh-start commit; any new commit that fails gitleaks or the list (contents, paths, author, messages). If gitleaks, the list or the pinned root is missing, it blocks. One exception: an author or committer email that's exactly an entry of `~/.config/git/private-strings-allow` (also from the private repo; my GitHub noreply address) passes, in that field only. |
 
 Every remote gets the same checks, my own Forgejo included. Both hooks fail closed: if a check
 can't run, the commit or push is blocked. Matches are printed masked as `***`. `--no-verify`

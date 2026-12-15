@@ -267,5 +267,44 @@ setmain "$leaky"
 git push -q --force --no-verify fj main 2>/dev/null
 try_push "P30 on Forgejo already, new to GitHub" block "r.txt:1" gh main
 
+# Allowed commit emails (~/.config/git/private-strings-allow): an exact
+# address passes as author email, nowhere else. A config dir of its own, with
+# the real list linked in, so the tests don't depend on the real allow file.
+mkdir -p "$tmp/allowcfg/git" "$tmp/noallowcfg/git"
+ln -s "$list" "$tmp/allowcfg/git/private-strings"
+ln -s "$list" "$tmp/noallowcfg/git/private-strings"
+okmail="12345678+$first@users.noreply.github.com"
+printf '# allowed\n%s\n' "$okmail" > "$tmp/allowcfg/git/private-strings-allow"
+ENVX="XDG_CONFIG_HOME=$tmp/allowcfg"
+AUTHOR_EMAIL="$okmail"
+setmain "$(pub_commit "$tip" "allowed author 31" e31.txt "e")"
+try_push "P31 allowed address as author email" pass "scanning" gh main
+AUTHOR_EMAIL=$(printf '%s' "$okmail" | tr '[:lower:]' '[:upper:]')
+setmain "$(pub_commit "$tip" "allowed author 32" e32.txt "e")"
+try_push "P32 allowed address, other case" pass "scanning" gh main
+AUTHOR_EMAIL="x$okmail"
+setmain "$(pub_commit "$tip" "near miss 33" e33.txt "e")"
+try_push "P33 longer address containing it" block "author/committer/message" gh main
+AUTHOR_EMAIL=
+setmain "$(pub_commit "$tip" "mail me at $okmail" e34.txt "e")"
+try_push "P34 allowed address in the message" block "author/committer/message" gh main
+setmain "$(pub_commit "$tip" "content 35" e35.txt "mail $okmail")"
+try_push "P35 allowed address in file content" block "e35.txt:1" gh main
+ENVX="XDG_CONFIG_HOME=$tmp/noallowcfg"
+AUTHOR_EMAIL="$okmail"
+setmain "$(pub_commit "$tip" "no allow file 36" e36.txt "e")"
+try_push "P36 same address, no allow file" block "author/committer/message" gh main
+ENVX="XDG_CONFIG_HOME=$tmp/allowcfg"
+chmod 000 "$tmp/allowcfg/git/private-strings-allow"
+setmain "$(pub_commit "$tip" "unreadable 37" e37.txt "e")"
+if [ -r "$tmp/allowcfg/git/private-strings-allow" ]; then
+  echo "SKIP P37 (running as root: can't make the allow file unreadable)"
+else
+  try_push "P37 allow file unreadable" block "could not read" gh main
+fi
+chmod 600 "$tmp/allowcfg/git/private-strings-allow"
+AUTHOR_EMAIL=
+ENVX=
+
 echo "=== $((total - fails))/$total passed"
 [ "$fails" -eq 0 ]
