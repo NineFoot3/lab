@@ -263,7 +263,7 @@ are set before the copy from landfill. Mountpoints are `/junk/<name>`.
 | `junk/emulation` | Everything emulation: the ROM library (`library/`, from `media/games`), the front end's media (`media/`), desk's play set (`desk_roms/`) and its old Syncthing saves (`desk_syncthing_saves/`). Was `junk/games` until 2026-12-14 | `standard` | desk, deck (NFS) |
 | `junk/tdarr` | Tdarr's `/temp` (today `media/tdarr_workshop`), **only if it stays on the NAS** | none | deck (NFS) |
 | `junk/kiwix` | `Storage/kiwix/` | none | nuc; desk read-only (NFS) |
-| `junk/storage` | `archive_work_through`, `os store`, `software store` | `standard` | desk (NFS); macbook over Samba, later |
+| `junk/storage` | `archive_work_through`, `os store`, `software store` | `standard` | desk (NFS); macbook (Samba) |
 | `junk/syncthing` | Nothing: stays empty (nuc as a Syncthing source wasn't needed; decided 2026-12-14). Permissions not settled | `standard` | nuc, desk (NFS) |
 | `junk/backups/<host>` | Each host's Borg repo, nothing else | `backups` | nothing: Borg over SSH |
 | `junk/backups/homeassistant` | HA's backup tarballs (was `junk/homeassistant` until 2026-12-14) | `backups` | HA (NFS, from HAOS's network storage) |
@@ -344,7 +344,13 @@ on SMB, unchanged; clients mount both during the move, one folder at a time.
 - Encrypted, and every client proves itself with a certificate: NFS over TLS (below). HA's export is the exception: plain, by IP only.
 - Per-host isolation from the NAS access plan (`docs/nas-access-plan.md` in lab-private) comes from the per-IP exports and from Borg over SSH (below), not from SMB accounts.
 - Before qBittorrent's downloads move to junkyard: Settings → Advanced → Disk IO type **POSIX-compliant** (by hand, in its web UI). qBittorrent 5's default memory-maps files, which does badly on any network share.
-- Samba on junkyard: only for the macbook, later, no rush.
+- **Samba on junkyard, for the macbook only** (decided 2026-12-15, runbook section 19, role `junkyard_samba`):
+  - Why not NFS on the macbook too: macOS's NFS client does NFSv3 and v4.0, with no TLS, so it can't mount the `xprtsec=mtls` exports; Homebrew has no kernel NFS client, only user-space ones that need macFUSE or FUSE-T. Opening a plain export to it would bring back trust by address alone. NFS `hard` mounts also hang Finder when a laptop changes networks. SMB is Apple's own file-sharing protocol (it replaced AFP): encryption and signing are built in, and it reconnects after sleep or a network change.
+  - SMB 3.1.1 only, encryption and signing required, port 445 only (no NetBIOS, no Bonjour: it doesn't reach WireGuard, so Finder connects by name, `smb://junkyard.<domain>/<share>`).
+  - One account, richard, with its own Samba password (set by hand, `smbpasswd -a`). `force user`/`force group`: every write lands as 1000:1000, as NFS's `all_squash` does. Only the macbook's two addresses (at home, over WireGuard) are in `hosts allow` and firewalld's 445 rules.
+  - One share per dataset with `smb: rw` or `smb: ro` in `host_vars/junkyard.yml`: read-write emulation, storage, syncthing; read-only media, bittorrent, kiwix. The datasets keep their SELinux label (`public_content_rw_t`); the boolean `smbd_anon_write` lets smbd write that label only. `samba_export_all_rw` would let it write nearly every file.
+  - macOS support: `vfs_fruit` with `streams_xattr` (Finder metadata in extended attributes; `xattr=sa` on the pool) and `catia`. `.DS_Store` files are vetoed, so they don't appear on the Linux clients. No Time Machine (iCloud covers the macbook).
+  - Mounted at login and whenever junkyard can be reached, quietly otherwise: a LaunchAgent in the dotfiles repo (`host-macbook`, `local.junkyard-mount`), runbook 19.3.
 - **How the play does it** (runbook section 12):
   - Each dataset's `nfs:` list in `host_vars/junkyard.yml` names its hosts. Their addresses come from `private_ips` in lab-private, so none are in this repo.
   - The play writes `/etc/exports.d/lab.exports` from those lists, not ZFS's `sharenfs` property. With `sharenfs`, ZFS writes its own exports file, so one setting would be in two places. A plain exports file is also the standard RHEL way (`exportfs`, `/etc/exports.d`).
@@ -377,7 +383,7 @@ on SMB, unchanged; clients mount both during the move, one folder at a time.
   - **The probe must never hang:** test 2049/tcp on junkyard first (as `nas_up` does with 445 today), and touch the mount only with `timeout -s KILL` (a process stuck on a hard mount ignores the plain `timeout` signal).
   - **Container restarts** after a replaced mount stay. An outage no longer replaces the mount, but automount's idle unmount could, so the NFS lines have no `x-systemd.idle-timeout` (decided 2026-12-11). Only running containers are restarted: one stopped on purpose stays stopped.
   - **Two servers during the move:** `/etc/shares-recovery.conf` lists the servers (address and port: landfill 445, junkyard 2049) and the server each mount is on. A mount is probed only while its server answers. Each server that stops answering alerts once ("waiting on junkyard"), and once more when it's back while another is still away. Runbook 16.1.
-- firewalld: 2049/tcp only from the hosts with exports. 445/tcp for the macbook, when Samba comes.
+- firewalld: 2049/tcp only from the hosts with exports. 445/tcp from the macbook's two addresses only (runbook 19).
 
 ## Alerts and checks
 

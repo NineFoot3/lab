@@ -38,20 +38,22 @@ junkyard_data_luks:
 # sanoid template (roles/junkyard_sanoid/defaults), or none. nfs: the hosts it's exported to, by
 # their name in private_ips (lab-private); none if left out. nfs_ro: those of
 # them that get it read-only (desk, where nothing should change by hand).
+# smb: shared to the macbook over Samba, rw or ro (runbook section 19);
+# not shared if left out.
 # Removing an entry here never destroys a dataset: that's by hand.
 junkyard_pool: junk
 junkyard_pool_props:
   setuid: "off"
   devices: "off"
 junkyard_datasets:
-  - { name: media, props: { recordsize: 1M }, owner: 1000, mode: "0755", snapshots: none, nfs: [techtop, deck, desk] }
-  - { name: bittorrent, owner: 1000, mode: "0755", snapshots: none, nfs: [techtop, desk], nfs_ro: [desk] }
+  - { name: media, props: { recordsize: 1M }, owner: 1000, mode: "0755", snapshots: none, nfs: [techtop, deck, desk], smb: ro }
+  - { name: bittorrent, owner: 1000, mode: "0755", snapshots: none, nfs: [techtop, desk], nfs_ro: [desk], smb: ro }
   # Everything emulation: the ROM library, the front end's media, desk's play
   # set and saves. Was "games" until 2026-12-14 (runbook 16.4).
-  - { name: emulation, owner: 1000, mode: "0755", snapshots: standard, nfs: [desk, deck] }
-  - { name: kiwix, owner: 1000, mode: "0755", snapshots: none, nfs: [nuc, desk], nfs_ro: [desk] }
-  - { name: storage, owner: 1000, mode: "0755", snapshots: standard, nfs: [desk] }
-  - { name: syncthing, owner: 1000, mode: "0755", snapshots: standard, nfs: [nuc, desk] }
+  - { name: emulation, owner: 1000, mode: "0755", snapshots: standard, nfs: [desk, deck], smb: rw }
+  - { name: kiwix, owner: 1000, mode: "0755", snapshots: none, nfs: [nuc, desk], nfs_ro: [desk], smb: ro }
+  - { name: storage, owner: 1000, mode: "0755", snapshots: standard, nfs: [desk], smb: rw }
+  - { name: syncthing, owner: 1000, mode: "0755", snapshots: standard, nfs: [nuc, desk], smb: rw }
   - { name: backups, owner: 0, mode: "0755", snapshots: none }
   - { name: backups/nuc, props: { refquota: 50G }, owner: "{{ junkyard_borg_users.nuc }}", mode: "0700", snapshots: backups }
   - { name: backups/pi4, props: { refquota: 25G }, owner: "{{ junkyard_borg_users.pi4 }}", mode: "0700", snapshots: backups }
@@ -84,6 +86,10 @@ junkyard_offsite_stamp: /var/lib/junkyard-offsite/last-ok
 
 # Every host that appears in some dataset's nfs: list.
 junkyard_nfs_clients: "{{ junkyard_datasets | selectattr('nfs', 'defined') | map(attribute='nfs') | flatten | unique | sort }}"
+
+# Samba's only client, the macbook: at home and over WireGuard, by name in
+# private_ips (lab-private). Only these reach 445 (firewall, hosts allow).
+junkyard_smb_clients: [macbook, macbook_wg]
 
 # The drives smartd watches (runbook section 14), by the port they're
 # plugged into (/dev/disk/by-path): the by-id names contain the serials.

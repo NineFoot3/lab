@@ -32,6 +32,16 @@
     state: enabled
   loop: "{{ junkyard_nfs_clients }}"
 
+# 445/tcp from the macbook's two addresses only (Samba, runbook 19).
+- name: Firewall, Samba from the macbook only
+  ansible.posix.firewalld:
+    zone: public
+    rich_rule: rule family="ipv4" source address="{{ private_ips[item] }}" port port="445" protocol="tcp" accept
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: "{{ junkyard_smb_clients }}"
+
 - name: Check key login from desk (after the firewall change)
   ansible.builtin.command: "{{ junkyard_ssh_check }}"
   delegate_to: localhost

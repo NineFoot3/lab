@@ -7,7 +7,7 @@
 # /tmp mount options, the home LV size, the data drives in crypttab,
 # zfs-dracut (releases the pool at shutdown), the pool's datasets with their
 # SELinux label and folder owners, the Borg target's accounts, snapshots
-# (sanoid), NFS exports, the scrub,
+# (sanoid), NFS exports, Samba for the macbook, the scrub,
 # ZED and smartd alerts, the hourly health check, the daily off-site copy
 # of the Borg repos, Cockpit,
 # node-exporter, firewalld.
@@ -32,7 +32,8 @@
 #   - The data drives' LUKS2 setup and keyfile: by hand (runbook section 8).
 #     This play only checks the keyfile and writes the crypttab lines.
 #   - The ZFS pool: by hand (runbook). Its datasets are here (section 10),
-#     and their snapshots (section 11) and NFS exports (section 12).
+#     and their snapshots (section 11), NFS exports (section 12) and
+#     Samba shares (section 19).
 #   - Unlocking the boot disk (Tang on nuc + Clevis): nbde.yml.
 #   - etckeeper (etckeeper.yml) and the motd (motd.yml).
 #   - The persistent journal (journal.yml).
@@ -81,6 +82,7 @@
     - { role: junkyard_datasets, tags: [datasets] }  # pool properties, datasets, SELinux label
     - { role: junkyard_sanoid, tags: [sanoid] }      # snapshots
     - { role: junkyard_nfs, tags: [nfs] }            # NFSv4 exports
+    - { role: junkyard_samba, tags: [samba] }        # Samba, for the macbook only
     - { role: junkyard_monitoring, tags: [monitoring] }  # scrub, ZED, smartd, health check
     - { role: junkyard_offsite, tags: [offsite] }    # daily copy of the Borg repos off-site
     - { role: junkyard_services, tags: [services] }  # Cockpit, node-exporter

@@ -1,6 +1,6 @@
 ---
-# junkyard_firewall. NFS's rules come from junkyard_nfs_clients
-# (host_vars/junkyard.yml).
+# junkyard_firewall. NFS's rules come from junkyard_nfs_clients, Samba's
+# from junkyard_smb_clients (both in host_vars/junkyard.yml).
 
 # SSH from the LAN and WireGuard; Cockpit (via nuc's Caddy) and
 # node-exporter (nuc's Prometheus) from nuc only. Strings must match

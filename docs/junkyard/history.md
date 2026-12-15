@@ -139,3 +139,13 @@ request of 12-09 and 12-14, made on purpose): the prompt stayed while they
 were dropped, and junkyard unlocked within seconds of the rule's removal,
 not after TCP's two minutes. A plain reboot afterwards unlocked as usual.
 
+
+## 2026-12-15: Samba for the macbook
+
+Runbook section 19, role `junkyard_samba`. Six shares (emulation, storage
+and syncthing read-write; media, bittorrent and kiwix read-only), only to
+the macbook's home and WireGuard addresses. Tested from the macbook over
+WireGuard, away from home: SMB 3.1.1, AES-128-GCM encryption, signing on,
+writes land as 1000:1000, the read-only shares refuse writes, no SELinux
+denials. SMB to landfill had been unusable over WireGuard; junkyard's
+worked first time, by name.

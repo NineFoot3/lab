@@ -1,0 +1,73 @@
+---
+# ---------- Samba (the macbook only) ----------
+- name: Every Samba client has an address in private_ips
+  ansible.builtin.assert:
+    that: item in private_ips
+    fail_msg: "{{ item }} is in junkyard_smb_clients but not in private_ips (lab-private)."
+    quiet: true
+  loop: "{{ junkyard_smb_clients }}"
+
+- name: Every smb value is rw or ro
+  ansible.builtin.assert:
+    that: item.smb in ['rw', 'ro']
+    fail_msg: "{{ item.name }}: smb must be rw or ro, not {{ item.smb }}."
+    quiet: true
+  loop: "{{ junkyard_datasets | selectattr('smb', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Samba
+  ansible.builtin.dnf:
+    name: samba
+    state: present
+
+# Lets smbd write files labeled public_content_rw_t, the datasets' label
+# (shared with NFS), and nothing else. samba_export_all_rw would let it
+# write nearly every file on the system.
+- name: SELinux lets smbd write the datasets' label
+  ansible.posix.seboolean:
+    name: smbd_anon_write
+    state: true
+    persistent: true
+
+# testparm checks the new file before it replaces the old one. (Skipped in
+# --check, and on a first run Samba isn't there yet.)
+- name: smb.conf
+  ansible.builtin.template:
+    src: smb.conf.j2
+    dest: /etc/samba/smb.conf
+    owner: root
+    group: root
+    mode: "0644"
+    validate: testparm -s %s
+  notify: Reload smb
+
+# No NetBIOS (disable netbios in smb.conf): nmbd would only exit.
+- name: nmb stopped and disabled
+  ansible.builtin.systemd:
+    name: nmb.service
+    state: stopped
+    enabled: false
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: smb enabled and started
+  ansible.builtin.systemd:
+    name: smb.service
+    enabled: true
+    state: started
+  ignore_errors: "{{ ansible_check_mode }}"
+
+# The password is set by hand (runbook 19, step 3): the play only looks.
+- name: Is there a Samba account for {{ junkyard_smb_user }}?
+  ansible.builtin.command: pdbedit -L -u {{ junkyard_smb_user }}
+  register: junkyard_smb_account
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Samba account missing
+  ansible.builtin.debug:
+    msg: >-
+      No Samba account for {{ junkyard_smb_user }} yet, so nobody can log in.
+      On junkyard: sudo smbpasswd -a {{ junkyard_smb_user }} (runbook 19).
+  when: junkyard_smb_account.rc != 0

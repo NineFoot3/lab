@@ -1,0 +1,7 @@
+---
+# smbd reads smb.conf again; open connections carry on.
+- name: Reload smb
+  ansible.builtin.systemd:
+    name: smb.service
+    state: reloaded
+  ignore_errors: "{{ ansible_check_mode }}"

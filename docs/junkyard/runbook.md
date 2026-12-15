@@ -54,10 +54,11 @@ reboots.
   run with them OK on 12-15.
 - 18, the ZFS ARC limit: done 2026-12-14 (8 GiB, on trial until about
   12-21); step 7 done at the 12-14 evening reboot.
+- 19, Samba for the macbook: done 2026-12-15 (tested over WireGuard).
 
 Not written yet: each gets its steps when it's next.
 
-- Later: Samba for the macbook; [backing up junkyard itself](design.md#backing-up-junkyard-itself).
+- Later: [backing up junkyard itself](design.md#backing-up-junkyard-itself).
 
 **Known gaps**
 
@@ -2999,3 +3000,101 @@ so no reboot is needed. Outside 04:00 to 05:59.
    ```
    cat /sys/module/zfs/parameters/zfs_arc_max
    ```
+
+## 19. Samba for the macbook
+
+The macbook gets the datasets over SMB: macOS's NFS client can't do the
+exports' TLS (section 13), and SMB is macOS's own file-sharing protocol
+(design.md, "File sharing"). Read-write: emulation, storage, syncthing.
+Read-only: media, bittorrent, kiwix (`smb:` in `host_vars/junkyard.yml`).
+Only the macbook's two addresses reach port 445: at home and over
+WireGuard (`macbook`, `macbook_wg` in lab-private's `private_ips`). Every
+write lands as richard (1000:1000), as over NFS. Outside 04:00 to 05:59.
+
+### 19.1 Deploy
+
+1. **desk:** Dry run. Expect `Samba`, `SELinux lets smbd write the
+   datasets' label`, `smb.conf` (the whole file, six shares),
+   `nmb stopped and disabled` and `smb enabled and started` (both may fail
+   in check mode, ignored), the two 445 rules, and the `Samba account
+   missing` message:
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags samba,firewall --check --diff
+   ```
+2. **desk:** The real run (the same list, without the failures):
+   ```
+   ansible-playbook playbooks/junkyard.yml --tags samba,firewall
+   ```
+3. **junkyard:** richard's Samba password. It's Samba's own, not the login
+   password: make a new one and save it in Vaultwarden.
+   ```
+   sudo smbpasswd -a richard
+   ```
+4. **junkyard:** smbd listens on 445 and nothing on 139. Expect only
+   `:445` lines:
+   ```
+   sudo ss -tlnp | grep smbd
+   ```
+5. **junkyard:** The firewall lets only the macbook's two addresses in on
+   445. Expect two rules:
+   ```
+   sudo firewall-cmd --list-rich-rules | grep 'port="445"'
+   ```
+
+### 19.2 Test from the macbook
+
+On WireGuard or at home; the name and steps are the same.
+
+1. **macbook:** Finder, Go → Connect to Server (⌘K):
+   `smb://junkyard.<domain>/storage`. Name `richard`, the password from
+   19.1 step 3, **Remember this password in my keychain** checked.
+2. **macbook:** The connection is SMB 3.1.1, signed and encrypted. Expect
+   `SMB_VERSION SMB_3.1.1`, `SMB_CURR_ENCRYPT_ALGORITHM AES-128-GCM`,
+   `ENCRYPTION_REQUIRED TRUE`, `SIGNING_ON TRUE` and `OS_X_SERVER TRUE`
+   (vfs_fruit answering). The `SMB_NEGOTIATE` lines are what the macbook
+   offers, SMB1 included; junkyard picks 3.1.1 and refuses the rest:
+   ```
+   smbutil statshares -m /Volumes/storage
+   ```
+3. **macbook:** A test write:
+   ```
+   touch /Volumes/storage/smb-test
+   ```
+4. **junkyard:** It landed as 1000:1000. Expect `1000 1000`:
+   ```
+   ls -ln /junk/storage/smb-test
+   ```
+5. **junkyard:** Remove it:
+   ```
+   rm /junk/storage/smb-test
+   ```
+6. **junkyard:** No SELinux denials. Expect no output:
+   ```
+   sudo ausearch -m avc -ts recent | grep smbd
+   ```
+7. **macbook:** Finder, ⌘K: `smb://junkyard.<domain>/media`.
+8. **macbook:** Read-only. Expect `Read-only file system` or `Permission
+   denied`:
+   ```
+   touch /Volumes/media/smb-test
+   ```
+9. **macbook:** The other four (emulation, syncthing, bittorrent, kiwix)
+   connect the same way with ⌘K. Each opens without asking for the
+   password again.
+
+### 19.3 Mounting at login
+
+Not part of this play: the macbook isn't managed by Ansible. The dotfiles
+repo's `host-macbook` package has `~/.local/bin/junkyard-mount` and the
+LaunchAgent `local.junkyard-mount` (at login, then every minute): when
+junkyard answers on 445 it mounts any of the six shares that isn't mounted,
+by the short name `junkyard`, with the password from the login keychain;
+otherwise it does nothing. Tested 2026-12-15 over WireGuard: off and on
+again, the shares came back by themselves.
+
+The keychain keeps a password per server name, so `junkyard` needs its own
+entry, apart from one saved for the full name: the first mount by the short
+name asks once (tick "Remember this password in my keychain"). A share
+mounted by hand under the full name shows as a second server in Finder's
+sidebar; the script leaves it alone (it counts as mounted), so eject it
+once and the script mounts it by the short name.
