@@ -56,25 +56,6 @@ Not written yet: each gets its steps when it's next.
   landfill out of the share health check, then its drives.
 - Later: [backing up junkyard itself](design.md#backing-up-junkyard-itself).
 
-**Known gaps**
-
-- **A rebuild stops at section 4.** The play refuses to run without the
-  data-drive keyfile, which only exists after section 8. Not solved yet. On a
-  rebuild where the data drives survive, the keyfile is gone with the old boot
-  disk: open the drives with their passphrase and make a new one (8.3), before
-  the play.
-- No steps yet for adding a mirror pair or replacing a failed drive.
-
-**Watch for**
-
-- A slow unlock: twice now (2026-12-09 and 2026-12-14, [history](history.md#2026-12-14-slow-unlock-again)).
-  Clevis's first request after link-up gets no answer and, with no timeout
-  of its own, waits out TCP's retries (about 2 min) before trying again. On
-  12-14 nuc logged no request at all. Since 6.5 (curl timeout) a lost
-  request costs about 5 s, not 2 minutes. Why it's lost is still open: on
-  nuc, `sudo tcpdump -ni any port 7500` during a reboot shows whether the
-  first request arrives.
-
 ## Contents
 
 1. [BIOS settings](#1-bios-settings)
@@ -273,8 +254,10 @@ kernel and makes it the default.
 What it does: everything in the play's header comment. Pushover comes first:
 the junkyard play refuses to run without `/usr/local/bin/pushover`.
 
-**On a rebuild,** the play stops at the data-drive keyfile check (see
-Status, "Known gaps").
+**On a rebuild,** the play stops at the data-drive keyfile check: the
+keyfile was on the old boot disk. Not written yet ([upkeep.md, "Not
+written yet"](upkeep.md#not-written-yet)): open the data drives with their
+passphrase and make a new keyfile (8.3), then run the play.
 
 The play checks a fresh key-only login from desk three times: after
 authorized_keys, after the sshd reload, and after the firewall change. If a
@@ -526,7 +509,7 @@ may come up later than junkyard).
 `/var/crash` and rebooted by itself, 19 s from crash to the next boot, with
 no prompt and no request to Tang. How it opened the encrypted root isn't in
 its log (no `systemd-cryptsetup` line). The passphrase prompt that came up
-afterwards was the normal boot's (Clevis's stall, Status "Watch for"), not
+afterwards was the normal boot's (Clevis's stall, [history](history.md#2026-12-14-slow-unlock-again)), not
 the crash kernel's.
 
 kdump keeps a second kernel loaded (256 MB reserved, `crashkernel=` from
@@ -586,7 +569,7 @@ through the play).
 unlocked within seconds of the rule's removal. A plain reboot after that
 unlocked as usual.
 
-Added 2026-12-14 after the second slow unlock (Status, "Watch for"):
+Added 2026-12-14 after the second slow unlock ([history](history.md#2026-12-14-slow-unlock-again)):
 Clevis's curl now gives up after 5 s (`/etc/lab-clevis-curl/.curlrc`, read
 through `CURL_HOME` set in a drop-in for `clevis-luks-askpass.service`, both
 copied into the initramfs by `nbde.yml`). The test drops junkyard's packets

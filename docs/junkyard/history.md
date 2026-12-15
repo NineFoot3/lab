@@ -91,7 +91,8 @@ for 136 s, then a try that worked at once. nuc's journal shows only the
 successful request, so the slow one never reached Tang. The switch port was
 still on Edge. Clevis's request has no timeout of its own, so one lost packet
 costs over 2 minutes. The three boots before unlocked at about 5 s. If it
-happens again: runbook Status, "Watch for".
+happens again: runbook Status, "Watch for". (Fixed since 2026-12-15:
+runbook 6.5, a lost request now costs about 5 s.)
 
 ## 2026-12-14: 2.5 GbE
 

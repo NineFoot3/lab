@@ -18,6 +18,15 @@ needed.
 3. [Trouble](#3-trouble)
 4. [Replacing the NFS CA](#4-replacing-the-nfs-ca)
 
+**Not written yet**
+
+- **Rebuilding on a new boot disk** while the data drives survive: the
+  play stops at the data-drive keyfile check (runbook section 4), because
+  the keyfile was on the old boot disk. Open the drives with their
+  passphrase and make a new keyfile (runbook 8.3) before the play.
+- **Adding a mirror pair** to the pool.
+- **Replacing a failed drive.**
+
 ---
 
 ## 1. Lifting the kernel hold
