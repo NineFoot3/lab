@@ -77,7 +77,7 @@
           # Always on the LAN.
       techtop:
         backups_share: backups/techtop
-        restart_containers: [qbittorrent, sonarr, radarr, audiobookshelf, pinchflat, plex]
+        restart_containers: [qbittorrent, sonarr, radarr, audiobookshelf, plex]
         require_ethernet: 0
         fstab_opts:
           backups: "credentials=/srv/.smbcreds,uid=1000,gid=1000,vers=3,iocharset=utf8,nobrl,noserverino,nofail,x-systemd.automount,x-systemd.mount-timeout=30,x-systemd.idle-timeout=300,_netdev,soft,retrans=2"

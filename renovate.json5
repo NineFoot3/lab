@@ -104,7 +104,6 @@
         "ghcr.io/kiwix/kiwix-serve",
         "prometheuscommunity/smartctl-exporter",
         "ghcr.io/homarr-labs/homarr",
-        "ghcr.io/kieraneglin/pinchflat",
         "caddy",
         "postgres"
       ],

@@ -293,53 +293,20 @@
         state: started
       no_log: true
 
-    - name: actualbudget
+    # Actual Budget and Vikunja, unused for months, removed 2026-12-14 with
+    # their data (Borg still has it until it ages out). These tasks can be
+    # deleted once they've run.
+    - name: actualbudget and vikunja (removed)
       community.docker.docker_container:
-        name: actualbudget
-        image: actualbudget/actual-server:26.12.0
-        hostname: actualbudget
-        labels:
-          # Tells Borg-backup.sh to stop container prior to backup
-          borg.backup.stop: "true"
-        user: "1000:1000"
-        ports:
-          - "5006:5006"
-        env:
-          TZ: "{{ stack_env.tz }}"
-        volumes:
-          - /srv/containers/actualbudget:/data
-        networks:
-          - name: dc1_default
-        restart_policy: unless-stopped
-        state: started
+        name: "{{ item }}"
+        state: absent
+      loop: [actualbudget, vikunja]
 
-    - name: vikunja
-      community.docker.docker_container:
-        name: vikunja
-        image: vikunja/vikunja:2.8.0
-        hostname: vikunja
-        labels:
-          # Tells Borg-backup.sh to stop container prior to backup
-          borg.backup.stop: "true"
-        user: "1000:1000"
-        ports:
-          - "3456:3456"
-        env:
-          VIKUNJA_SERVICE_PUBLICURL: "https://todo.{{ private_domain }}/"
-          VIKUNJA_SERVICE_JWTSECRET: "{{ vault_vikunja_secret }}"
-          VIKUNJA_SERVICE_ENABLEREGISTRATION: "false"           # true/false to allow acct registration
-          VIKUNJA_SERVICE_TIMEZONE: "{{ stack_env.tz }}"
-          VIKUNJA_DATABASE_TYPE: "sqlite"
-          VIKUNJA_DATABASE_PATH: "/db/vikunja.db"
-          VIKUNJA_OUTGOINGREQUESTS_ALLOWNONROUTABLEIPS: "true"  # required for HA notifications
-        volumes:
-          - /srv/containers/vikunja/files:/app/vikunja/files
-          - /srv/containers/vikunja/db:/db
-        networks:
-          - name: dc1_default
-        restart_policy: unless-stopped
-        state: started
-      no_log: true
+    - name: actualbudget's and vikunja's data (removed)
+      ansible.builtin.file:
+        path: "/srv/containers/{{ item }}"
+        state: absent
+      loop: [actualbudget, vikunja]
 
     - name: beaverhabits
       community.docker.docker_container:

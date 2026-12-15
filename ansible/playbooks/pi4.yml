@@ -138,6 +138,45 @@
         restart_policy: unless-stopped
         state: started
 
+    # mkcert, removed 2026-12-14: installed by hand (2026-04) for Vaultwarden's
+    # cert on pi4, unused since nuc's Caddy took over. Its CA ("mkcert
+    # richard@pi4", valid to 2036) leaves pi4's trust store and its key is
+    # deleted, so nothing it signs can be made again. These tasks can be
+    # deleted once they've run.
+    - name: mkcert's CA in the system trust store
+      ansible.builtin.find:
+        paths: /usr/local/share/ca-certificates
+        patterns: "mkcert_*.crt"
+      register: mkcert_ca
+
+    - name: mkcert's CA out of the system trust store (removed)
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ mkcert_ca.files }}"
+      become: true
+      tags: [needs_sudo]
+      register: mkcert_ca_removed
+
+    - name: System trust store rebuilt without it  # noqa: no-handler (one-off, removed with the rest)
+      ansible.builtin.command: update-ca-certificates
+      when: mkcert_ca_removed is changed
+      changed_when: true
+      become: true
+      tags: [needs_sudo]
+
+    - name: mkcert (removed)
+      ansible.builtin.apt:
+        name: mkcert
+        state: absent
+      become: true
+      tags: [needs_sudo]
+
+    - name: mkcert's CA key (removed)
+      ansible.builtin.file:
+        path: /home/richard/.local/share/mkcert
+        state: absent
+
     # Last on purpose: removes the images left behind by updates in this run.
     # Not supported in check mode, so --check (and the drift check) skips it.
     - name: Remove images no container uses

@@ -121,9 +121,6 @@
           - /mnt/junk/media/movies:/movies
           - /mnt/junk/media/movies-high:/movies-high
           - /mnt/junk/media/anime:/anime
-          - /mnt/junk/media/youtube/shows:/youtube-shows
-          - /mnt/junk/media/youtube/musicvideos:/youtube-musicvideos
-          - /mnt/junk/media/youtube/audioonly:/youtube-audioonly
           - /mnt/storage/media/tdarr_workshop:/temp
         restart_policy: unless-stopped
         state: started

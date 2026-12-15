@@ -101,14 +101,6 @@
 	handle @webdav {
 		reverse_proxy {{ private_ips.nuc }}:6065
 	}
-	@budget host budget.{{ private_domain }}
-	handle @budget {
-		reverse_proxy {{ private_ips.nuc }}:5006
-	}
-	@todo host todo.{{ private_domain }}
-	handle @todo {
-		reverse_proxy {{ private_ips.nuc }}:3456
-	}
 	@git host git.{{ private_domain }}
 	handle @git {
 		reverse_proxy {{ private_ips.nuc }}:3333
@@ -160,10 +152,6 @@
 	@audiobookshelf host audiobookshelf.{{ private_domain }}
 	handle @audiobookshelf {
 		reverse_proxy {{ private_ips.techtop }}:13378
-	}
-	@pinchflat host pinchflat.{{ private_domain }}
-	handle @pinchflat {
-		reverse_proxy {{ private_ips.techtop }}:8945
 	}
 	@qbittorrent host qbittorrent.{{ private_domain }}
 	handle @qbittorrent {
