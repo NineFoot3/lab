@@ -121,7 +121,10 @@
           - /mnt/junk/media/movies:/movies
           - /mnt/junk/media/movies-high:/movies-high
           - /mnt/junk/media/anime:/anime
-          - /mnt/storage/media/tdarr_workshop:/temp
+          # The transcode cache: a folder in junk/media (not its own dataset), so
+          # the node's final move into the library is a rename on junkyard, not
+          # a copy over the network. Made by hand: mkdir, owner 1000.
+          - /mnt/junk/media/tdarr_cache:/temp
         restart_policy: unless-stopped
         state: started
 

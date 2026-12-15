@@ -5,8 +5,8 @@
 # Source: lab repo, ansible/templates/tdarr-node.service.j2 (playbooks/desk.yml)
 [Unit]
 Description=Tdarr Node
-After=network.target mnt-storage.automount
-Wants=mnt-storage.automount
+After=network.target mnt-junk-media.automount
+Wants=mnt-junk-media.automount
 
 [Service]
 Type=simple

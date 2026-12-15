@@ -5,7 +5,8 @@
 #
 # Not managed here, on purpose:
 #   - /mnt/data/tdarr/tdarr_node (replaced by the `updatetdarr` script from
-#     dotfiles) and /mnt/data/tdarr/configs.
+#     dotfiles) and /mnt/data/tdarr/configs (the node's config and path
+#     translators: docs/tdarr/README.md).
 #   - Docker/containerd (/srv/docker, /srv/containerd, their SELinux
 #     equivalences): to be replaced by Podman. etckeeper commit 1243855 records
 #     what to undo.
