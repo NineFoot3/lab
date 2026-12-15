@@ -45,7 +45,8 @@ reboots.
   (the bulk copy, 12-11 to 12-13, 5.2 TiB, no errors) and 16.3 (catch-up
   and switch, under Docker) done 2026-12-13. 16.4: Audiobookshelf's
   metadata and the homeassistant rename done 2026-12-14; `emulation` and
-  HA's backups not written yet.
+  HA's backups (steps 1 to 9, and landfill's
+  entry removed from HA) done 2026-12-14; its step 10 on 12-15.
 - 17, the off-site copy of the Borg repos: done 2026-12-13 to 12-14 (first
   06:30 run 12-14).
 - 18, the ZFS ARC limit: done 2026-12-14 (8 GiB, on trial until about
@@ -2403,7 +2404,7 @@ What's left on landfill after 16.3, decided 2026-12-14:
 | pi4's `certs/` (an old mkcert key and cert for Vaultwarden on pi4, unused) | nowhere: stays on landfill and is wiped with it |
 | Syncthing | nothing: `junk/syncthing` stays empty |
 | Emulation: junkyard's `media/games` (the ROM library, from 16.2), desk's play set, scraped art and old Syncthing saves | one dataset, `junk/emulation` (renamed from `games`), below |
-| Home Assistant's backups (to `junk/backups/homeassistant`, renamed 2026-12-14) | not written yet |
+| Home Assistant's backups (HA's own tarballs, landfill's `backups/homeassistant`) | `junk/backups/homeassistant` (renamed 2026-12-14), over NFS; below |
 
 #### Audiobookshelf's metadata
 
@@ -2641,6 +2642,57 @@ and desk helps.
    ```
    sudo /usr/local/sbin/sanoid --monitor-snapshots
    ```
+
+#### Home Assistant's backups
+
+HA writes its backups (tarballs, made by HA itself; HA isn't a Borg client)
+to landfill's `backups/homeassistant` over CIFS, set in HA under Settings,
+System, Storage, "Additional storage". They move to
+`junk/backups/homeassistant` over NFS. HA mounts by IP and without TLS
+(HAOS can't do TLS), so its export is the one without `xprtsec=mtls`. HA's
+writes land as 1000:1000 (`all_squash`), like every other client's.
+
+The old tarballs (9, about 381 MB on 2026-12-14) are copied first, so HA
+lists them under the new location as soon as it's added. landfill keeps its
+copies until it's wiped. HA's automatic backup runs around 05:00: do this
+outside 04:00 to 05:59.
+
+1. **junkyard:** Mount landfill's `backups` share, read-only. It asks for
+   the NAS account's password:
+   ```
+   sudo mount -t cifs -o ro,vers=3,username=<NAS account> //<landfill IP>/backups /mnt
+   ```
+2. **junkyard:** Copy the tarballs, owned like HA's own writes will be:
+   ```
+   sudo rsync -rt --chown=1000:1000 --chmod=D0755,F0644 --info=progress2 /mnt/homeassistant/ /junk/backups/homeassistant/
+   ```
+3. **junkyard:** Check. Expect no output:
+   ```
+   sudo diff -rq /mnt/homeassistant /junk/backups/homeassistant
+   ```
+4. **junkyard:** Unmount landfill:
+   ```
+   sudo umount /mnt
+   ```
+5. **HA:** Settings, System, Storage, "Add storage": name `junkyard`, usage
+   **Backup**, type **Network File System (NFS)**, server `<junkyard IP>`,
+   remote share path `/junk/backups/homeassistant`. Save. An error here
+   means the mount failed: check the address and the path before going on.
+6. **HA:** Settings, System, Backups: the copied backups show up, with
+   `junkyard` as their location.
+7. **HA:** Backups, the settings for automatic backups, locations: tick
+   `junkyard`, untick landfill. Leave the rest (schedule, how many to keep,
+   the encryption key) as it is.
+8. **HA:** "Backup now" (a manual backup), to `junkyard`.
+9. **junkyard:** The new tarball is there, owned 1000:1000, dated now:
+   ```
+   ls -la /junk/backups/homeassistant
+   ```
+10. **HA:** The next morning: the automatic backup is listed on `junkyard`.
+
+Remove landfill's storage entry in HA once it's off the locations: left in,
+HA reports a failed mount when landfill goes away. (Done 2026-12-14, right
+after step 9.)
 
 ## 17. Off-site copy
 
