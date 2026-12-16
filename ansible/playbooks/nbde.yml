@@ -179,17 +179,15 @@
   vars:
     nbde_tang_host: nuc
     nbde_tang_url: "http://{{ private_ips.nuc }}:7500"
-    # The LUKS2 partition on the 970 PRO, by its LUKS UUID: a second NVMe
-    # can't change which disk this is. (Not by-id: that path carries the
-    # drive's serial.) A reinstall makes a new UUID; update it then.
-    nbde_luks_device: /dev/disk/by-uuid/ef9ac663-8a9a-4092-8c54-26ed002965c8
+    # nbde_luks_device and nbde_nic are junkyard's own data and change on a
+    # rebuild, so they're in host_vars/junkyard.yml (not here: play vars
+    # would override host_vars).
     # Early-boot network: a static address, not DHCP. On 2026-12-01 the
     # initramfs DHCP lease took 65 s after link-up (the first requests went
     # unanswered and the client backed off), so the unlock waited for it.
     # The running system keeps the initramfs's network profile for the
     # whole boot, so this needs the DNS server too. Must match the UDM
     # reservation for junkyard.
-    nbde_nic: enp2s0
     nbde_ip: "{{ private_ips.junkyard }}"
     nbde_gateway: "{{ private_ips.udm }}"
     nbde_netmask: 255.255.255.0

@@ -8,6 +8,17 @@
 # repo builds for. Changed only by the lift procedure in the runbook.
 junkyard_boot_kernel: 6.12.0-264.22.1.el10_3.x86_64
 
+# Used by playbooks/nbde.yml (the boot disk's unlock at boot), kept here
+# because both can change on a rebuild (runbook section 5).
+# The boot disk's LUKS2 partition (nvme0n1p3), by its LUKS UUID: a second
+# NVMe can't change which disk this is. (Not by-id: that path carries the
+# drive's serial.) A reinstall makes a new UUID:
+# sudo cryptsetup luksUUID /dev/nvme0n1p3
+nbde_luks_device: /dev/disk/by-uuid/ef9ac663-8a9a-4092-8c54-26ed002965c8
+# The wired NIC that gets the static address in the initramfs. New
+# hardware may name it differently: ip -br link
+nbde_nic: enp2s0
+
 # Fixed so a reinstall keeps it: the pool records the hostid, and a
 # different one makes import refuse without -f. Not a secret.
 junkyard_hostid: "73b8a4fa"
