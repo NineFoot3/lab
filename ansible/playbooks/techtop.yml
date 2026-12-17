@@ -436,7 +436,7 @@
     - name: Synapse
       community.docker.docker_container:
         name: synapse
-        image: ghcr.io/element-hq/synapse:v1.167.0
+        image: ghcr.io/element-hq/synapse:v1.167.1
         state: started
         restart_policy: unless-stopped
         # Restarts when [synapse_conf] variable changes from [Synapse config]
