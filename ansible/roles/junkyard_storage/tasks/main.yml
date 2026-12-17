@@ -177,33 +177,3 @@
     quiet: true
   when: not ansible_check_mode
   tags: [zfs_upgrade]
-
-# fstab only (state: present); the new options apply at the next boot.
-# Remounting live isn't safe here: /home moves to a new LV by hand
-# (runbook), and a tmpfs over /tmp would hide running programs' sockets.
-# /home by its LV path, so the line follows the LV named home.
-- name: /home and /tmp in fstab
-  ansible.posix.mount:
-    path: "{{ item.path }}"
-    src: "{{ item.src }}"
-    fstype: "{{ item.fstype }}"
-    opts: "{{ item.opts }}"
-    dump: "0"
-    passno: "0"
-    state: present
-  loop:
-    - { path: /home, src: "/dev/mapper/{{ junkyard_vg }}-home", fstype: xfs, opts: "defaults,nodev,nosuid,x-systemd.device-timeout=0" }
-    - { path: /tmp, src: tmpfs, fstype: tmpfs, opts: "defaults,nodev,nosuid,noexec,size=4G,mode=1777" }
-  loop_control:
-    label: "{{ item.path }}"
-
-- name: LV sizes (grow only)
-  community.general.lvol:
-    vg: "{{ junkyard_vg }}"
-    lv: "{{ item.lv }}"
-    size: "{{ item.size }}"
-    resizefs: true
-    shrink: false
-  loop: "{{ junkyard_lvs }}"
-  loop_control:
-    label: "{{ item.lv }} -> {{ item.size }}"
