@@ -19,10 +19,8 @@
     state: disabled
   loop: "{{ junkyard_fw_services_removed }}"
 
-# 2049/tcp from each NFS client only. A host taken off every nfs: list
-# keeps its rule until it's removed by hand (firewall-cmd
-# --permanent --remove-rich-rule, then --reload); its export is gone
-# either way.
+# 2049/tcp per NFS client. A host taken off every nfs: list keeps its rule
+# until removed by hand (firewall-cmd --permanent --remove-rich-rule, --reload).
 - name: Firewall, NFS from its clients only
   ansible.posix.firewalld:
     zone: public
@@ -32,7 +30,7 @@
     state: enabled
   loop: "{{ junkyard_nfs_clients }}"
 
-# 445/tcp from the macbook's two addresses only (Samba, runbook 19).
+# 445/tcp from the macbook's two addresses only (Samba).
 - name: Firewall, Samba from the macbook only
   ansible.posix.firewalld:
     zone: public

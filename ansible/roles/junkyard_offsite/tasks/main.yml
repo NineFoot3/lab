@@ -1,7 +1,6 @@
 ---
-# The off-site copy of the Borg repos (runbook section 17; design.md,
-# "Backing up junkyard itself"). The box's account, address and host key
-# come from lab-private.
+# The off-site copy of the Borg repos (design.md, "Backups"). The box's
+# account, address and host key come from lab-private.
 
 - name: The off-site box is set in lab-private
   ansible.builtin.assert:

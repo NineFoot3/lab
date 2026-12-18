@@ -1,21 +1,10 @@
-# Persistent journal on every managed host, so `journalctl -b -1` shows the
-# previous boot.
-#
-# One drop-in, /etc/systemd/journald.conf.d/lab.conf, with Storage=persistent
-# and, where set below, size caps. Drop-ins apply in filename order across
-# /usr/lib and /etc, so lab.conf comes after the distro ones it overrides:
-#   - pi4: Pi OS's 40-rpi-volatile-storage.conf (Storage=volatile, RAM only,
-#     to spare the SD card). Capped at 200M here instead.
-#   - deck: CachyOS's 00-journal-size.conf (SystemMaxUse=50M, about one
-#     boot). Raised to 500M.
-# desk, techtop and junkyard keep journald's default cap (10% of the
-# filesystem, at most 4G).
-# nuc: an older hand edit in /etc/systemd/journald.conf sets the same values
-# as below. The drop-in is read after it and wins; the hand edit can stay.
-#
+# Persistent journal on every host (journalctl -b -1 works): one drop-in,
+# journald.conf.d/lab.conf, named to sort after the distro ones it overrides
+# (pi4's volatile storage, deck's 50M cap). nuc's older hand edit in
+# journald.conf has the same values; the drop-in wins.
 #   labup journal --check --diff
 #   labup journal
-# Refuses to run from 04:00 to 05:59.
+# Refuses to run 04:00 to 05:59.
 
 - name: Persistent journal
   hosts: borg_hosts:storage_hosts

@@ -3,14 +3,8 @@
 # =====================================================
 
 # Source: lab repo, ansible/roles/junkyard_borg/templates/10-lab-borg.conf.j2 (playbooks/junkyard.yml)
-# The Borg accounts (borg-<host>, runbook section 15). AllowUsers is in
-# 00-lab-hardening.conf. A Match block in an included file ends with the
-# file, so nothing here applies to anyone else.
-#   AuthorizedKeysFile   only the root-owned file borg.yml writes; a key
-#                        the account put in its own home is never read.
-#                        The key line itself forces borg serve, limited to
-#                        that host's repository.
-#   no TTY, forwarding or X11, whatever the key line says.
+# The Borg accounts: keys only from the root-owned files borg.yml writes,
+# no TTY or forwarding. The Match ends with this file.
 Match User borg-*
     AuthorizedKeysFile {{ junkyard_borg_keys_dir }}/%u
     PermitTTY no

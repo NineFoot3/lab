@@ -1,63 +1,27 @@
-# junkyard: DIY NAS (RHEL 10, headless) that replaces landfill.
-#
-# Registration (activation key), Insights removed, CRB + EPEL + the starship
-# COPR, base packages, dnf-automatic, the OpenZFS repo choice, the kernel + ZFS
-# hold and pinned boot kernel, the ZFS hostid, Pushover alerts (boot check,
-# kmod watcher, failed units), authorized_keys, SSH hardening, /home and
-# /tmp mount options, the home LV size, the data drives in crypttab,
-# zfs-dracut (releases the pool at shutdown), the pool's datasets with their
-# SELinux label and folder owners, the Borg target's accounts, snapshots
-# (sanoid), NFS exports, Samba for the macbook, the scrub,
-# ZED and smartd alerts, the hourly health check, the daily off-site copy
-# of the Borg repos, Cockpit,
-# node-exporter, firewalld.
-#
+# junkyard: the NAS (RHEL 10). Each part is a role, listed below in run order;
+# junkyard's data is in host_vars/junkyard.yml.
 #   labup junkyard --check --diff
-#   labup junkyard
-# Lifting the kernel hold: only by following docs/junkyard/upkeep.md
-# (section 1, "Lifting the kernel hold"). Its dnf preview is the dry run; --check can't
-# be used with this tag (it skips the upgrade, so the new kernel isn't there):
-#   labup junkyard --tags zfs_upgrade
-# The play refuses to run from 04:00 to 05:59 (junkyard becomes the Borg target).
-# Needs /usr/local/bin/pushover first: labup pushover --limit junkyard.
+#   labup junkyard [--tags <role tag>]   (the safety gates always run)
+# Refuses to run 04:00 to 05:59. Needs pushover.yml first.
 #
-# Lockout guard: the play checks a fresh key-only SSH login from desk after
-# changing authorized_keys, after reloading sshd, and after the firewall
-# change. A failed check stops the play. Console login doesn't go through sshd.
+# Lifting the kernel hold: only by upkeep.md, "Lifting the kernel hold" (not
+# with --check: it skips the upgrade). junkyard_zfs_hold has no tag on purpose:
+# a never-tagged task runs when any of its other tags is asked for, so a role
+# tag would lift the hold. Same reason: never --tags needs_sudo.
 #
-# Not managed here, on purpose:
-#   - The installer's choices (partitions, VG, user): see the runbook.
-#   - Installing zfs-release and zfs: by hand, with the key fingerprint check
-#     (runbook). This play only checks they're there.
-#   - The data drives' LUKS2 setup and keyfile: by hand (runbook section 8).
-#     This play only checks the keyfile and writes the crypttab lines.
-#   - The ZFS pool: by hand (runbook). Its datasets are here (section 10),
-#     and their snapshots (section 11), NFS exports (section 12) and
-#     Samba shares (section 19).
-#   - Unlocking the boot disk (Tang on nuc + Clevis): nbde.yml.
-#   - etckeeper (etckeeper.yml) and the motd (motd.yml).
-#   - The persistent journal (journal.yml).
+# Lockout guard: a fresh key-only SSH login from desk after each SSH or
+# firewall change; a failed one stops the play.
 #
-# Layout: each part is a role in ansible/roles/junkyard_*/ (tasks, handlers,
-# defaults, files, templates). junkyard's own data (boot kernel, hostid,
-# disks, pool, datasets) is in host_vars/junkyard.yml; a role's own settings
-# in its defaults/main.yml. The roles run in the order listed.
-#
-# One part only: labup junkyard --tags nfs (the tag next to each role).
-# The safety gates always run. junkyard_zfs_hold has no tag on purpose: the
-# hold lift is tagged [never, zfs_upgrade], and Ansible runs a never task
-# when any of its other tags is asked for, so a role tag there would make
-# "--tags <it>" lift the hold. (Same reason: never run --tags needs_sudo.)
+# By hand, not here: the install, zfs-release and zfs (runbook-junkyard.md);
+# the data drives' LUKS2, keyfile and pool (runbook-data-disks.md).
+# Elsewhere: nbde.yml (boot disk unlock), etckeeper.yml, motd.yml, journal.yml.
 
 - name: junkyard
   hosts: junkyard
   become: true
-  # Every task here needs sudo (see drift.yml).
   tags: [needs_sudo]
-  # Facts are gathered by the pre_task below instead. The automatic
-  # gathering takes the play's tags, so a run with --tags <role> (or
-  # zfs_upgrade) would skip it and the backup-window gate would fail
-  # without ansible_facts.
+  # Gathered by the always-tagged pre_task instead: automatic gathering takes
+  # the play's tag, so --tags <role> would skip it and the gates would fail.
   gather_facts: false
   pre_tasks:
     - name: Gather facts
@@ -65,8 +29,7 @@
       tags: [always]
 
   vars:
-    # A fresh key-only login from desk. ControlPath=none so it can't reuse
-    # Ansible's open (multiplexed) connection, which would prove nothing.
+    # ControlPath=none: a new connection, not Ansible's open one.
     junkyard_ssh_check: >-
       ssh -o BatchMode=yes -o PreferredAuthentications=publickey
       -o PasswordAuthentication=no -o ControlMaster=no -o ControlPath=none

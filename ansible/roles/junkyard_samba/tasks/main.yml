@@ -57,7 +57,8 @@
     state: started
   ignore_errors: "{{ ansible_check_mode }}"
 
-# The password is set by hand (runbook 19, step 3): the play only looks.
+# The password is set by hand (runbook-data-disks.md, "Samba and the
+# macbook"): the play only looks.
 - name: Is there a Samba account for {{ junkyard_smb_user }}?
   ansible.builtin.command: pdbedit -L -u {{ junkyard_smb_user }}
   register: junkyard_smb_account
@@ -69,5 +70,6 @@
   ansible.builtin.debug:
     msg: >-
       No Samba account for {{ junkyard_smb_user }} yet, so nobody can log in.
-      On junkyard: sudo smbpasswd -a {{ junkyard_smb_user }} (runbook 19).
+      On junkyard: sudo smbpasswd -a {{ junkyard_smb_user }}
+      (runbook-data-disks.md, Samba and the macbook).
   when: junkyard_smb_account.rc != 0

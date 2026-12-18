@@ -1,8 +1,7 @@
 ---
 # ---------- Datasets ----------
-# The pool itself is made by hand (runbook 9); its datasets are here.
-# setuid and devices off on the pool root, inherited by every dataset:
-# nothing on a data share should run as another user or be a device node.
+# The pool is made by hand; its datasets here. setuid and devices off on the
+# root, inherited: nothing on a share should run as another user or be a device.
 - name: Pool root properties (inherited)
   community.general.zfs:
     name: "{{ junkyard_pool }}"
@@ -37,11 +36,8 @@
     label: "{{ item.name }}"
   when: not ansible_check_mode
 
-# Left alone, /junk would be etc_runtime_t and each dataset default_t:
-# neither was chosen by anyone. public_content_rw_t is SELinux's type
-# for files that file-sharing services may read and write. NFS (the
-# kernel's nfsd) exports any type while nfs_export_all_rw is on (RHEL's
-# default); Samba, when it comes, needs its own boolean or label.
+# public_content_rw_t: SELinux's type for files that sharing services may
+# read and write (otherwise /junk is etc_runtime_t, each dataset default_t).
 - name: SELinux label for the pool's files
   community.general.sefcontext:
     target: "/{{ junkyard_pool }}(/.*)?"

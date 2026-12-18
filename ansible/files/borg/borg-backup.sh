@@ -14,9 +14,8 @@
 # Alert options: notify_fail or notify_warn
 set -u
 
-# "no" stops borg after a repo moves. The one run after a move (junkyard
-# runbook section 15) sets LAB_BORG_RELOCATED_OK=yes by hand; borg then
-# remembers the new place.
+# "no" stops borg after a repo moves. The one run after a move sets
+# LAB_BORG_RELOCATED_OK=yes by hand; borg then remembers the new place.
 export BORG_RELOCATED_REPO_ACCESS_IS_OK="${LAB_BORG_RELOCATED_OK:-no}"
 export BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=no
 

@@ -1,12 +1,9 @@
 ---
-# Scrub, ZED, smartd and the hourly health check (runbook section 14;
-# design.md, "Alerts and checks"). Every alert is Pushover from the
-# "Junkyard Dawg" app (pushover -a junkyard). The boot check's pool test
-# is in junkyard_zfs_hold, with the rest of the boot check.
+# Scrub, ZED, smartd and the hourly health check, all alerting through
+# pushover -a junkyard. The boot check is in junkyard_zfs_hold.
 
 # ---------- Scrub ----------
-# OpenZFS's own timer: the 1st of the month at 00:00, plus up to an hour.
-# The result arrives through ZED (scrub_finish).
+# OpenZFS's own timer, the 1st at 00:00; ZED reports the result.
 - name: Monthly scrub of the pool
   ansible.builtin.systemd:
     name: "zfs-scrub-monthly@{{ junkyard_pool }}.timer"
@@ -92,9 +89,8 @@
     mode: "0700"
   loop: [alerts, alerts.tmp]
 
-# -s keeps each drive's attribute history and temperature range across
-# restarts, so "has increased" still works after a reboot. -q never: keep
-# running if one drive can't be opened. --capabilities=mail is RHEL's own.
+# -s: attribute history survives a reboot. -q never: keep running if a drive
+# can't be opened. --capabilities=mail is RHEL's own.
 - name: smartd options
   ansible.builtin.copy:
     dest: /etc/sysconfig/smartmontools
@@ -135,8 +131,7 @@
     - junkyard-health.service
     - junkyard-health.timer
 
-# (In --check on a first run the units don't exist yet: failures ignored
-# in check mode only.)
+# A first --check run lacks the units: failures ignored in check mode only.
 - name: Watchers enabled and started
   ansible.builtin.systemd:
     name: "{{ item }}"

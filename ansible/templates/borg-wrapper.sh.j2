@@ -22,8 +22,8 @@ if [ "$HOME_ONLY" = 1 ]; then
 fi
 
 {% if borg_on_junkyard %}
-# The repo is on junkyard, over SSH with this host's own key (runbook
-# section 15). The scripts read LAB_BORG_REPO; borg reads BORG_RSH.
+# The repo is on junkyard, over SSH with this host's own key. The scripts
+# read LAB_BORG_REPO; borg reads BORG_RSH.
 export LAB_BORG_REPO="{{ borg_junkyard_repo }}"
 export BORG_RSH="ssh -i {{ borg_ssh_key }} -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile={{ borg_known_hosts }} -o StrictHostKeyChecking=yes -o ConnectTimeout=30"
 {% else %}

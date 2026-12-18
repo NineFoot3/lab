@@ -61,7 +61,7 @@ Some updates skip the dashboard and automerge after CI passes (see `renovate.jso
 │   ├── inventory.yml
 │   └── requirements.yml    <--- pinned Galaxy collections
 ├── docs/
-│   └── junkyard/           <--- the NAS: runbook, upkeep, design, history, disk encryption
+│   └── junkyard/           <--- the NAS: runbooks, upkeep, design, disk encryption
 └── renovate.json5          <--- Renovate settings
 ```
 

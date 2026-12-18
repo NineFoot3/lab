@@ -1,21 +1,11 @@
-# etckeeper on every host: /etc kept in a local git repo (/etc/.git, root-only).
-# Commits happen on their own: the package manager hook commits before and after
-# every dnf/apt/pacman run (unattended-upgrades and AUR helpers included), and
-# etckeeper.timer commits anything left over once a day. A hand edit to /etc
-# still deserves its own commit with a message:
-#   sudo etckeeper commit "what and why"
-#
-#   labup etckeeper --check --diff -K
-#   labup etckeeper --limit pi4 -K
-#
-# Not managed here, on purpose:
-#   - etckeeper.conf: the packaged default is right on every distro (git,
-#     PUSH_REMOTE=""). /etc holds secrets (shadow, SSH host keys, Wi-Fi and
-#     WireGuard keys), so it never gets pushed anywhere. Borg already backs up
-#     /etc, .git included.
-#   - Pacman's package database is never refreshed here (pacman -Sy without -u
-#     is a partial upgrade). If deck fails to download etckeeper, run a full
-#     `sudo pacman -Syu` on deck first.
+# etckeeper on every host: /etc in a local, root-only git repo. The package
+# manager hooks commit around every install; a daily timer commits the rest.
+# A hand edit gets its own commit: sudo etckeeper commit "what and why"
+#   labup etckeeper --check --diff
+#   labup etckeeper [--limit <host>]
+# etckeeper.conf stays the packaged default: /etc holds secrets, so it's never
+# pushed anywhere (Borg backs it up). Never pacman -Sy here (a partial
+# upgrade): if deck can't download etckeeper, run sudo pacman -Syu first.
 
 - name: etckeeper
   hosts: all
@@ -52,11 +42,8 @@
       args:
         creates: /etc/.git
 
-    # etckeeper sets the commit author, but git takes the committer name from
-    # root's account (GECOS) field, which is empty on Arch: every commit fails
-    # with "empty ident name". Set it in /etc/.git/config only, the same on
-    # every host. (In --check on a host without /etc/.git yet, this fails:
-    # expected, ignored in check mode only.)
+    # Arch leaves root's GECOS empty, so every commit fails "empty ident name".
+    # Set in /etc/.git/config only. Fails in a first --check run: ignored there.
     - name: Committer name for the /etc repo
       community.general.git_config:
         scope: local

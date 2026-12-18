@@ -2,12 +2,9 @@
 # junkyard_nfs. Which dataset goes to which host: junkyard_datasets in
 # host_vars/junkyard.yml.
 
-# NFS (runbook section 12; design.md, "File sharing"). Every write lands
-# as 1000:1000, root's included. sync: a write is on disk before the
-# client is told it's done. rw or ro comes first, per client (a dataset's
-# nfs_ro: list).
+# Every write lands as 1000:1000, root's included. sync: on disk before the
+# client is told. rw or ro is added per client (a dataset's nfs_ro: list).
 junkyard_nfs_options: sync,no_subtree_check,sec=sys,all_squash,anonuid=1000,anongid=1000
-# Every client must prove itself with a certificate from the lab NFS CA
-# (xprtsec=mtls; nfs-tls.yml, runbook section 13), except these: HAOS
-# can't do TLS, so HA's export stays IP-only (decided 2026-12-09).
+# Every client needs a lab NFS CA certificate (xprtsec=mtls), except these:
+# HAOS can't do TLS.
 junkyard_nfs_tls_exempt: [ha]

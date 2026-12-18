@@ -1,38 +1,29 @@
 ---
-# junkyard_monitoring (runbook section 14; design.md, "Alerts and checks").
-# Which drives smartd watches: junkyard_smart_data_drives and
-# junkyard_smart_boot_drive in host_vars/junkyard.yml.
+# junkyard_monitoring. The drives smartd watches are in host_vars/junkyard.yml.
 
-# Drive temperatures, in °C. Toshiba rates the MG08 for 55. At the notice
-# limit junkyard-health sends priority 0 (smartd only logs it); at the
-# critical limit smartd sends priority 1.
+# Drive °C (the MG08 is rated for 55). Notice: priority 0 from junkyard-health.
+# Critical: priority 1 from smartd.
 junkyard_temp_notice: 45
 junkyard_temp_crit: 50
 
-# smartd's short self-test, every Sunday at 02:00 (smartd's -s syntax:
-# type/month/day/weekday/hour; 7 is Sunday). Each data drive's long test
-# day is in host_vars, at junkyard_smart_long_hour.
+# Short self-test Sundays 02:00 (smartd -s: type/month/day/weekday/hour).
+# Long tests at this hour, on each drive's day in host_vars.
 junkyard_smart_short: S/../../7/02
 junkyard_smart_long_hour: "03"
 
-# true for one run only (runbook 14.3): smartd sends one test alert per drive
-# when it starts. Never left on.
+# true for one run only (upkeep.md, "Every alert path"): one test alert per drive.
 junkyard_smart_test: false
 
-# The health check alerts when a Borg repo on junkyard hasn't been written
-# for this many hours: the client's own alerts can't report a backup that
-# never started. deck travels and skips backups away from home.
+# Alert when a Borg repo hasn't been written for this many hours: a client
+# can't report a backup that never started. deck travels.
 junkyard_borg_stale_hours: 36
 junkyard_borg_stale_hours_by_host:
   deck: 192
 
-# The pool's fill (zpool list's CAP), in percent: a notice (priority 0),
-# then priority 1. ZFS slows down past about 80%; these get ahead of it
-# (decided 2026-12-13).
+# Pool fill (zpool CAP), %: notice, then priority 1. ZFS slows past ~80%.
 junkyard_pool_notice: 70
 junkyard_pool_crit: 80
 
-# The off-site copy (junkyard_offsite) runs daily: alert when its last
-# success is older than this. A run that fails alerts by itself; this
-# catches one that stopped running at all.
+# Alert when the daily off-site copy's last success is older than this
+# (catches a timer that stopped; a failed run alerts by itself).
 junkyard_offsite_stale_hours: 36

@@ -2,7 +2,7 @@
 # junkyard_sanoid. Which dataset uses which template: junkyard_datasets in
 # host_vars/junkyard.yml.
 
-# Snapshots (runbook section 11; design.md, "Snapshots"): how many of
+# Snapshots (design.md, "Datasets"): how many of
 # each sanoid keeps, per template. A dataset's snapshots: names one.
 junkyard_snapshot_templates:
   standard: { hourly: 24, daily: 7, weekly: 4, monthly: 0 }

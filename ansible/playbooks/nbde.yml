@@ -1,24 +1,10 @@
-# Network-bound disk encryption for junkyard's boot disk.
-#
-#   Play 1 (nuc): Tang server. Debian's tang package, socket-activated on
-#     7500/tcp (Caddy has 80), keys in /srv/tang so nuc's Borg backs them up
-#     (it covers /srv, not /var/lib/tang). Only junkyard and localhost may
-#     connect: IPAddressAllow on the socket, plus a ufw rule.
-#   Play 2 (junkyard): Clevis binds the LUKS2 boot disk with an sss policy at
-#     threshold 2: Tang AND the TPM2 (PCR 7). The passphrase keyslot stays as
-#     the fallback. The initramfs gets Clevis, early-boot networking and a
-#     timeout for Clevis's curl (a lost request retries in seconds).
-#
+# Unlocks junkyard's LUKS2 boot disk at boot: Tang on nuc (play 1), Clevis on
+# junkyard (play 2), needing Tang AND the TPM2 (PCR 7). The passphrase stays.
 #   labup nbde --check --diff
 #   labup nbde
-# Run both plays together (no --limit): play 2 needs Tang's key thumbprint,
-# which play 1 reads on nuc. The bind trusts only that thumbprint, so a fake
-# Tang server on the LAN can't slip its key in.
-# The plays refuse to run from 04:00 to 05:59.
-#
-# Re-binding after a BIOS update or a TPM clear, and the unlock tests:
-# docs/junkyard/runbook.md, section 6 (re-binding: docs/junkyard/upkeep.md, section 2).
-# Needs vault_junkyard_luks_passphrase (junkyard's vault in lab-private).
+# No --limit: play 2 pins the binding to the Tang key thumbprint play 1 reads,
+# so a fake Tang on the LAN can't slip in. Refuses to run 04:00 to 05:59.
+# Re-binding: upkeep.md, "Re-binding Clevis". Needs vault_junkyard_luks_passphrase.
 
 - name: Tang server (nuc)
   hosts: nuc
@@ -160,7 +146,7 @@
     - name: Exactly one signing key
       ansible.builtin.assert:
         that: nbde_tang_thp.stdout_lines | length == 1
-        fail_msg: "Expected one Tang signing key, got: {{ nbde_tang_thp.stdout_lines }}. After a key rotation, see the runbook."
+        fail_msg: "Expected one Tang signing key, got: {{ nbde_tang_thp.stdout_lines }}. After a key rotation, see docs/junkyard/upkeep.md, 'Re-binding Clevis'."
       when: nbde_tang_thp.rc == 0
 
   handlers:
@@ -179,15 +165,10 @@
   vars:
     nbde_tang_host: nuc
     nbde_tang_url: "http://{{ private_ips.nuc }}:7500"
-    # nbde_luks_device and nbde_nic are junkyard's own data and change on a
-    # rebuild, so they're in host_vars/junkyard.yml (not here: play vars
-    # would override host_vars).
-    # Early-boot network: a static address, not DHCP. On 2026-12-01 the
-    # initramfs DHCP lease took 65 s after link-up (the first requests went
-    # unanswered and the client backed off), so the unlock waited for it.
-    # The running system keeps the initramfs's network profile for the
-    # whole boot, so this needs the DNS server too. Must match the UDM
-    # reservation for junkyard.
+    # nbde_luks_device and nbde_nic: host_vars/junkyard.yml (play vars would
+    # override them). Static, not DHCP: the initramfs lease took 65 s. The
+    # booted system keeps this profile, so it needs DNS too. Must match the
+    # UDM reservation.
     nbde_ip: "{{ private_ips.junkyard }}"
     nbde_gateway: "{{ private_ips.udm }}"
     nbde_netmask: 255.255.255.0
@@ -240,11 +221,12 @@
       failed_when: false
 
     # An existing sss binding for another Tang URL means something changed
-    # (Tang moved). Re-binding is a by-hand step in the runbook, not silent.
+    # (Tang moved). Re-binding is by hand (upkeep.md, "Re-binding
+    # Clevis"), not silent.
     - name: Refuse a stale binding
       ansible.builtin.assert:
         that: "'sss' not in nbde_bindings.stdout or nbde_tang_url in nbde_bindings.stdout"
-        fail_msg: "{{ nbde_luks_device }} has an sss binding that doesn't name {{ nbde_tang_url }}. See docs/junkyard/upkeep.md, section 2 (re-binding)."
+        fail_msg: "{{ nbde_luks_device }} has an sss binding that doesn't name {{ nbde_tang_url }}. See docs/junkyard/upkeep.md, 'Re-binding Clevis'."
 
     # Adds a keyslot with a random key, sealed by Tang + TPM. The passphrase
     # goes in on stdin, with no newline (it would become part of it).
@@ -310,11 +292,8 @@
           install_items+=" /etc/lab-clevis-curl/.curlrc /etc/systemd/system/clevis-luks-askpass.service.d/lab-curl-timeout.conf "
       register: nbde_dracut_conf
 
-    # Clevis's tang pin runs curl with no timeout, so one request lost right
-    # after link-up waits out TCP's SYN retries (about 2 min) before Clevis
-    # tries again (2026-12-09, 2026-12-14; history.md "Slow unlock again").
-    # curl reads $CURL_HOME/.curlrc; the drop-in sets CURL_HOME for the
-    # unlock service only, so root's own curl is unchanged.
+    # Clevis's curl has no timeout: one lost request waited ~2 min. The drop-in
+    # sets CURL_HOME for the unlock service only; root's own curl is unchanged.
     - name: Clevis's curl folder
       ansible.builtin.file:
         path: /etc/lab-clevis-curl

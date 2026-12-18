@@ -1,25 +1,20 @@
 ---
 # ---------- Storage ----------
-# The data drives open at boot (systemd-cryptsetup, from crypttab) before
-# the pool import: zfs-import-cache.service runs After=cryptsetup.target.
-# The keyfile is made by hand (runbook 8.3) and never leaves junkyard;
-# the play only checks it's there and keeps it root-only.
-# No nofail: it would drop the ordering before cryptsetup.target, and the
-# import could race the unlock. A missing drive should cost the default
-# 90 s device wait, then the boot goes on and the pool imports degraded
-# (not tested). A keyfile that no longer fits makes the boot wait for the
-# drive's passphrase at the console.
+# The data drives open from crypttab before the pool import
+# (After=cryptsetup.target). The keyfile is made by hand; the play only checks
+# it. No nofail: it would let the import race the unlock.
 - name: Look for the data-drive keyfile
   ansible.builtin.stat:
     path: "{{ junkyard_luks_keyfile }}"
   register: junkyard_keyfile
 
-- name: Refuse to continue without the keyfile (runbook 8.3)
+- name: Refuse to continue without the keyfile
   ansible.builtin.assert:
     that: junkyard_keyfile.stat.exists
     fail_msg: >-
       {{ junkyard_luks_keyfile }} is missing. On a reinstall, make a new
-      one and add it to each data drive with the passphrase (runbook 8.3).
+      one and add it to each data drive with the passphrase
+      (runbook-data-disks.md, A new LUKS keyfile).
     quiet: true
 
 - name: Keyfile folder and keyfile root-only
@@ -47,22 +42,11 @@
     label: "{{ item.name }}"
 
 # ---------- Releasing the pool at shutdown (zfs-dracut) ----------
-# At the end of a shutdown, dracut closes junk-a and junk-b, but ZFS
-# still holds them (nothing exports a pool at shutdown, on purpose: an
-# export would drop it from /etc/zfs/zpool.cache). dracut retries until
-# the hardware watchdog resets the box after 10 minutes. zfs-dracut adds
-# a hook to dracut's last step, after root is unmounted: zpool export -aF.
-# -F lets go of the drives without writing anything (no label change, no
-# cache file change), so the next boot imports as usual. Runbook 9.3.
-#
-# The rest of zfs-dracut is for ZFS on root and does nothing here, except
-# the two import services it puts into the initramfs. The drives are
-# still locked there, so the drop-ins below skip them inside the
-# initramfs; after the switch to the real root they run as before.
-#
-# Pinned to the installed zfs version: the hold (excludepkgs) hides
-# zfs-dracut from dnf, and a newer one would pull a newer zfs with it.
-# A hold lift upgrades it with the rest (zfs-* in junkyard_dnf_hold).
+# Without it, shutdown hangs until the watchdog (10 min): ZFS still holds the
+# drives dracut closes. Its last-step hook runs zpool export -aF, which writes
+# nothing, so the next boot imports as usual. Its two import services skip
+# the initramfs (drives still locked; drop-ins below). Pinned to the
+# installed zfs: the hold hides it, and a newer one would pull a newer zfs.
 - name: Read the zfs package version  # noqa: command-instead-of-module
   ansible.builtin.command: rpm -q --qf '%{VERSION}-%{RELEASE}' zfs
   register: junkyard_zfs_vr
@@ -116,10 +100,8 @@
   when: junkyard_import_dropins is changed  # noqa: no-handler
 
 # ---------- ZFS ARC limit ----------
-# A module option, read when zfs loads. zfs-dracut loads zfs inside the
-# initramfs, so the initramfs needs this file too (rebuilt below); the live
-# value is set right away through sysfs, no reboot needed. Lowering it
-# below the ARC's current size makes ZFS shrink the ARC within seconds.
+# A module option, so the initramfs needs it too (zfs loads there); also set
+# live through sysfs, no reboot.
 - name: ZFS ARC limit (module option)
   ansible.builtin.copy:
     dest: /etc/modprobe.d/zfs.conf
@@ -151,9 +133,8 @@
   when: junkyard_zfs_dracut is changed or junkyard_import_dropins is changed or junkyard_arc_conf is changed
   changed_when: true
 
-# Checked on every run and after a hold lift: the boot kernel's
-# initramfs has the export hook and the drop-ins, the ARC limit, still has Clevis
-# (nbde.yml), and never the data drives' keyfile (it's unencrypted).
+# Every run: the boot kernel's initramfs has the export hook, the drop-ins,
+# the ARC limit and Clevis, and never the (unencrypted) data-drive keyfile.
 - name: Read the boot kernel's initramfs
   ansible.builtin.command: "lsinitrd /boot/initramfs-{{ junkyard_boot_kernel }}.img"
   register: junkyard_initrd

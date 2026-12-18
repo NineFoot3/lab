@@ -1,11 +1,6 @@
 ---
-# junkyard_storage. junkyard's disks and pool name are in
-# host_vars/junkyard.yml.
+# junkyard_storage. Disks and pool name: host_vars/junkyard.yml.
 
-# The ZFS ARC (its read cache in RAM) may grow to this many GiB. ZFS's
-# default is half of RAM (15.4 GiB here, and it was full on 2026-12-13);
-# capped so the IdM VM and Keycloak (roadmap phases 6 and 7) have room,
-# since the ARC gives memory back slowly. 8, not 12, on trial from
-# 2026-12-14: back to 12 if a normal week shows many ghost hits (design.md,
-# "ARC", which also has the RAM math).
+# ZFS ARC cap, GiB (default: half of RAM), leaving room for VMs. On trial
+# since 2026-12-14: back to 12 if a normal week shows many ghost hits.
 junkyard_zfs_arc_max_gib: 8

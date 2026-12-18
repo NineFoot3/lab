@@ -1,25 +1,12 @@
-# Kiwix ZIM updater on nuc: pinned script, wrapper, timer, failure alert.
-#
-# Check first, then deploy (nuc only):
-#   labup kiwix --check --diff -K
-#   labup kiwix --diff -K
-# The play refuses to run from 04:00 to 05:59.
-#
-# What it sets up:
-#   - kiwix-zim-updater, pinned to one commit in the existing clone
-#   - /usr/local/bin/kiwix-zim-update (files/kiwix/): runs the updater with -u so it
-#     never updates itself, checks its output for failures (the updater exits 0 on
-#     several real failures), and restarts kiwix-server only if a ZIM was downloaded
-#   - kiwix-zim-update.service, runs as richard
-#   - kiwix-zim-update.timer, first Saturday of the month at 07:00
-#   - kiwix-zim-update-alert.service, a priority 1 Pushover when the service fails
-#   - /etc/kiwix-zim-update.conf (root only): the Pushover token for the app "kiwix".
-#     It is not in /etc/pushover.conf so the token stays on nuc and Borg's config is untouched
-#
-# Updating the updater: Renovate lists a new upstream tag on the Dependency Dashboard.
-# Read what changed upstream before approving. By hand: change kiwix_updater_tag and
-# kiwix_updater_version together.
-# Needs /usr/local/bin/pushover (deployed by pushover.yml) and vault_pushover_token_kiwix.
+# Kiwix ZIM updater on nuc: kiwix-zim-updater pinned to one commit, a wrapper
+# (files/kiwix/: catches failures the updater exits 0 on, restarts
+# kiwix-server only after a download), a monthly timer (first Saturday 07:00)
+# and a failure alert. Its Pushover token is in /etc/kiwix-zim-update.conf.
+#   labup kiwix --check --diff
+#   labup kiwix
+# Refuses to run 04:00 to 05:59. Needs pushover.yml and vault_pushover_token_kiwix.
+# Updating: Renovate proposes a new tag; read upstream's changes first.
+# kiwix_updater_tag and kiwix_updater_version change together.
 
 - name: Kiwix ZIM updater (pinned script, timer, failure alert)
   hosts: nuc

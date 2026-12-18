@@ -4,11 +4,8 @@
 # =====================================================
 
 # Source: lab repo, ansible/roles/junkyard_alerts/files/zfs-kmod-watch (playbooks/junkyard.yml)
-# Compares the installed kmod-zfs with the newest one in the zfs-kmod repo
-# (looking past the hold in dnf.conf): its version, and the kernel it was built
-# for (the /lib/modules/<kernel> path in its file list). Any difference means
-# the hold can be lifted: a Pushover saying so, every week until it's done.
-# Read-only: --disableexcludes is only used for queries here.
+# Weekly: if the zfs-kmod repo has a newer kmod-zfs (or one built for a newer
+# kernel) than the installed one, the hold can be lifted: say so. Read-only.
 set -euo pipefail
 
 built_for() { grep -o '/lib/modules/[^/]*' | sort -u | head -n1 | sed 's|/lib/modules/||'; }
@@ -30,5 +27,5 @@ if [ "$new_ver" = "$have_ver" ] && [ "$new_kernel" = "$have_kernel" ]; then
 fi
 
 /usr/local/bin/pushover -a junkyard -t "ZFS hold can be lifted" \
-    "kmod-zfs $new_ver (built for $new_kernel) is available. Installed: $have_ver (built for $have_kernel). See junkyard upkeep.md, section 1."
+    "kmod-zfs $new_ver (built for $new_kernel) is available. Installed: $have_ver (built for $have_kernel). See junkyard upkeep.md, \"Lifting the kernel hold\"."
 echo "Sent: new kmod-zfs $new_ver for $new_kernel."

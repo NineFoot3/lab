@@ -1,6 +1,6 @@
 ---
 # ---------- OpenZFS repo ----------
-- name: zfs-release is installed (by hand, see the runbook)  # noqa: command-instead-of-module
+- name: zfs-release is installed (by hand, runbook-junkyard)  # noqa: command-instead-of-module
   ansible.builtin.command: rpm -q zfs-release
   changed_when: false
   check_mode: false
@@ -32,7 +32,7 @@
       # Source: lab repo, ansible/roles/junkyard_zfs_hold/tasks/main.yml (playbooks/junkyard.yml)
       # RHEL's defaults plus excludepkgs, the kernel + ZFS hold. Every dnf
       # run obeys it (dnf update, dnf-automatic). Never --disableexcludes
-      # an install or upgrade by hand: lifting is upkeep.md's section 1,
+      # an install or upgrade by hand: lifting is upkeep.md's
       # "Lifting the kernel hold".
       [main]
       gpgcheck=1
@@ -162,7 +162,7 @@
       health="$(/usr/sbin/zpool list -H -o health {{ junkyard_pool }} 2>/dev/null)"
       [ "$health" = ONLINE ] || problems+="Pool {{ junkyard_pool }} is ${health:-not imported}."$'\n'
       if [ -n "$problems" ]; then
-          printf '%sSee junkyard upkeep.md, section 1.\n' "$problems" \
+          printf '%sSee junkyard upkeep.md, "Lifting the kernel hold".\n' "$problems" \
               | /usr/local/bin/pushover -a junkyard -p 1 -t "junkyard boot check failed"
           exit 1
       fi

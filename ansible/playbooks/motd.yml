@@ -1,8 +1,4 @@
-# Shared login motd: one-line host summary (files/motd/motd.sh) on SSH login.
-#
-# The script used to be read from the NAS (/mnt/backups_all/universal/motd). It's
-# deployed locally now, so nothing on the NAS runs on these hosts.
-#
+# Shared login motd: a host summary (files/motd/motd.sh) on SSH login.
 #   labup motd --check --diff
 #   labup motd
 #
@@ -77,15 +73,9 @@
         group: root
         mode: "0644"
 
-# Cockpit adds its "Web console: https://..." line to the login motd through
-# a symlink, /etc/motd.d/cockpit -> /run/cockpit/issue. Pointing it at
-# /dev/null is Cockpit's own way to turn that off. Last login stays (sshd).
-# What would put it back:
-#   Debian: nothing; cockpit-ws's postinst makes it on first install only.
-#   RHEL/Fedora: cockpit-ws owns it, so an update restores it. rpm skips
-#     any path in %_netsharedpath on install, update and removal.
-#   CachyOS (deck): the cockpit package owns it; pacman's NoExtract skips it.
-# The console's pre-login banner (/etc/issue.d/cockpit.issue) is left alone.
+# Cockpit's "Web console" motd line: /etc/motd.d/cockpit -> /dev/null, its own
+# off switch. So package updates don't restore it: rpm's %_netsharedpath
+# (RHEL, Fedora), pacman's NoExtract (deck); Debian makes it on install only.
 - name: No Cockpit line in the motd
   hosts: nuc:pi4:techtop:junkyard:desk:deck
   become: true

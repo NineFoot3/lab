@@ -1,26 +1,20 @@
 ---
-# junkyard_offsite (runbook section 17; design.md, "Backing up junkyard
-# itself"). A nightly rsync of every Borg repo in /junk/backups to the
-# off-site box. Its account, address and host key are private_offsite_*
-# vars in lab-private; nothing here names it.
+# junkyard_offsite: a daily rsync of every Borg repo to the off-site box. Its
+# account, address and host key are private_offsite_* vars in lab-private.
 
-# Each repo lands at <path>/<host>/borg/ on the box. The same layout the
-# box had from landfill, so junkyard's first run only sends what changed.
+# Repos land at <path>/<host>/borg/ (landfill's layout, so nothing re-sent).
 junkyard_offsite_path: borg-mirror
 
-# Home Assistant's backup tarballs (made by HA, encrypted by HA), from
-# /<pool>/<junkyard_offsite_ha_dataset>, land in their own folder beside
-# borg-mirror, not in it. Each must say it's encrypted ("protected" in its
-# backup.json) or none are sent.
+# Home Assistant's tarballs go to their own folder, never inside borg-mirror,
+# and only if every one is encrypted ("protected" in its backup.json).
 junkyard_offsite_ha_dataset: backups/homeassistant
 junkyard_offsite_ha_path: homeassistant
 junkyard_offsite_port: 23
 
-# Root's key for the box, made on junkyard by this role and never copied
-# off it. Its public half is added on the box by hand (runbook 17).
+# Made on junkyard, never copied off. Its public half is added on the box by
+# hand (runbook-data-disks.md, "The off-site box: junkyard's new SSH key").
 junkyard_offsite_key: /root/.ssh/offsite
 junkyard_offsite_known_hosts: /root/.ssh/offsite.known_hosts
 
-# Daily, after the last client backup (05:20) and outside the box's own
-# weekly snapshot (Fridays, afternoon). systemd's OnCalendar syntax.
+# After the last client backup (05:20), clear of the box's Friday snapshot.
 junkyard_offsite_on_calendar: "*-*-* 06:30:00"

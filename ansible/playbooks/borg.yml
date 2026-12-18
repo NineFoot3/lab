@@ -1,40 +1,29 @@
-# Borg: local scripts, wrappers, units and Pushover alerts.
+# Borg: scripts, wrappers, timers and Pushover alerts. One host at a time:
+#   labup borg --limit <host>
+# Refuses to run while Borg runs, and 04:00 to 05:59.
 #
-# Adopt one host at a time:
-#   labup borg --limit pi4 --check --diff -K
-# The play refuses to run while Borg is running, and during 04:00 to 05:59.
-#
-# Where each repo is: hosts in borg_junkyard_hosts back up to junkyard over
-# SSH (docs/junkyard/runbook.md, section 15), as their own account there
-# (borg-<host>), with a key made on the host. The play writes that key's
-# public half to junkyard (delegated: --limit <host> is enough), limited to
-# borg serve on that host's repo. The rest still use landfill (/mnt/backups).
-# Moving a host is runbook section 15, not just adding it to the list: the
-# repo must be copied first, in the same sitting.
-#
-# Not managed here, on purpose: /root/.borg-passphrase and /root/.config/borg/keys/*
-# (the play only checks that they exist).
-# desk runs this play over a local connection (see inventory.yml).
+# Hosts in borg_junkyard_hosts back up to junkyard over SSH as borg-<host>,
+# with a key made on the host and limited to borg serve on its own repo.
+# Moving a host means copying its repo first, in the same sitting.
+# Not managed: /root/.borg-passphrase and /root/.config/borg/keys/* (only checked).
 
 - name: Borg (scripts, wrappers, timers, Pushover alerts)
   hosts: borg_hosts
   # [become:] run task elevated
   become: true
   vars:
-    # Staggered so the hosts never hit the NAS at the same time
+    # Staggered so the hosts never hit junkyard at once
     borg_schedule:
       pi4:     { backup: "*-*-* 04:00:00", check: "Thu *-*-* 07:00:00" }
       techtop: { backup: "*-*-* 04:20:00", check: "Thu *-*-* 07:30:00" }
       nuc:     { backup: "*-*-* 04:40:00", check: "Thu *-*-* 08:00:00" }
       deck:    { backup: "*-*-* 05:20:00", check: "Thu *-*-* 09:00:00" }
       desk:    { backup: "*-*-* 05:00:00", check: "Thu *-*-* 08:30:00" }
-    # Portable hosts: run Borg only when hardlined and on AC power
+    # Portable: only when wired and on AC power
     borg_home_only_hosts: [deck]
     borg_ac_online: /sys/class/power_supply/ACAD/online
-    # Repos moved to junkyard (runbook section 15).
     borg_junkyard_hosts: [pi4, nuc, deck, desk, techtop]
     borg_on_junkyard: "{{ inventory_hostname in borg_junkyard_hosts }}"
-    # junkyard's own settings (host_vars/junkyard.yml).
     borg_junkyard: "{{ hostvars['junkyard'] }}"
     borg_junkyard_path: "/{{ borg_junkyard.junkyard_pool }}/backups/{{ inventory_hostname }}/borg"
     borg_junkyard_repo: "ssh://borg-{{ inventory_hostname }}@{{ private_ips.junkyard }}{{ borg_junkyard_path }}"
@@ -103,8 +92,7 @@
         mode: "0700"
       when: borg_on_junkyard
 
-    # Made here; the private half never leaves this host. Backed up by
-    # this host's own Borg (/root), like the repo key.
+    # Made here; the private half never leaves this host.
     - name: SSH key for junkyard
       community.crypto.openssh_keypair:
         path: "{{ borg_ssh_key }}"
@@ -116,8 +104,7 @@
       register: borg_key
       when: borg_on_junkyard
 
-    # Read over Ansible's own (already trusted) connection to junkyard,
-    # not ssh-keyscan, which would trust whatever answers.
+    # Over Ansible's trusted connection, not ssh-keyscan (trusts whatever answers).
     - name: Read junkyard's host key
       ansible.builtin.slurp:
         src: /etc/ssh/ssh_host_ed25519_key.pub
@@ -133,9 +120,8 @@
         state: present
       when: borg_on_junkyard
 
-    # restrict: no TTY, forwarding or ~/.ssh/rc. command=: whatever the
-    # client asks for, only borg serve runs, and only on this host's repo.
-    # (In --check on a first run the key doesn't exist yet: skipped.)
+    # Only borg serve, only on this host's repo; restrict: no TTY or forwarding.
+    # Skipped in --check on a first run (no key yet).
     - name: This host's key on junkyard, limited to its own repo
       ansible.builtin.copy:
         dest: "{{ borg_junkyard.junkyard_borg_keys_dir }}/borg-{{ inventory_hostname }}"
@@ -153,7 +139,7 @@
       delegate_to: junkyard
       when: borg_on_junkyard and borg_key.public_key is defined
 
-    # ---------- Borg scripts (local copies of what used to run from the NAS) ----------
+    # ---------- Borg scripts ----------
     - name: Borg script directory
       ansible.builtin.file:
         path: /usr/local/lib/borg
@@ -161,7 +147,7 @@
         owner: root
         group: root
         mode: "0755"
-      # An empty directory. Created even in --check so the copies below can be checked on a first run.
+      # Created even in --check, so a first run's copies can be checked.
       check_mode: false
 
     - name: Borg scripts
@@ -215,7 +201,7 @@
         owner: root
         group: root
         mode: "0755"
-      # An empty directory. Created even in --check so the drop-ins below can be checked on a first run.
+      # Created even in --check, so a first run's drop-ins can be checked.
       check_mode: false
       loop:
         - borg-backup

@@ -1,19 +1,15 @@
 ---
-# junkyard as the Borg target (runbook section 15; design.md, "Borg").
-# Each client logs in as its own account, borg-<host> (home /), which
-# owns only /junk/backups/<host> in the pool: the
-# dataset, made with its owner and refquota by junkyard_datasets, which runs
-# after this role so the owners exist. The client's key is written by
-# borg.yml, which makes it on the client; this role only makes the place it
-# goes.
+# junkyard as the Borg target: one account per client, borg-<host>, owning
+# only /junk/backups/<host> (made by junkyard_datasets, after this role).
+# borg.yml writes each client's key; this role makes the place it goes.
 
 - name: Borg (EPEL)
   ansible.builtin.dnf:
     name: borgbackup
     state: present
 
-# Only for copying from landfill: the Borg repos (section 15) and the
-# data (section 16) come over a read-only CIFS mount made by hand.
+# Only for copying from landfill: the Borg repos and the data come over a
+# read-only CIFS mount made by hand.
 # Remove once landfill is empty.
 - name: CIFS client, for the copy from landfill
   ansible.builtin.dnf:
@@ -29,15 +25,9 @@
   loop_control:
     label: "borg-{{ item.key }}"
 
-# A shell is needed: sshd runs a key's forced command through it. The
-# account has no password, and its key may run only borg serve.
-# Home is /, as for RHEL's own system accounts: borg serve never writes to
-# its home (nothing appeared there in three nights, checked 2026-12-14) and
-# the key's forced command names the repo by absolute path. At each login
-# sshd resolves the home (realpath, for its key-file checks); when that was
-# the repo folder, SELinux denied sshd a search of the pool's share label
-# (public_content_rw_t on /junk), two denials per backup (design.md,
-# "Borg"). move_home stays false: changing the home must never move a repo.
+# A shell, since sshd runs the key's forced command through it; no password.
+# Home is /: a home in the pool made sshd log SELinux denials at each login,
+# and borg serve never uses it. move_home: false, so a repo never moves.
 - name: An account per Borg client
   ansible.builtin.user:
     name: "borg-{{ item.key }}"

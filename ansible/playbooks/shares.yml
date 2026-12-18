@@ -1,33 +1,21 @@
-# Shares: landfill's CIFS mounts and junkyard's NFS mounts (fstab), SMB credentials,
-# recovery scripts, units, Pushover alerts.
+# Shares: landfill's CIFS and junkyard's NFS mounts, SMB credentials,
+# recovery scripts, units and alerts. One host at a time:
+#   labup shares --limit <host> --check --diff
+# Refuses to run while Borg runs, and 04:00 to 05:59. Needs pushover.yml.
+# Hosts not in shares_hosts are skipped.
 #
-# Adopt one host at a time:
-#   labup shares --limit nuc --check --diff -K
-# The play refuses to run while Borg is running, and during 04:00 to 05:59.
-# Hosts without an entry in shares_hosts are skipped.
-# Run pushover.yml first: the play stops if the shares token is not in /etc/pushover.conf.
+# fstab: only the cifs lines and the /mnt/junk/<dataset> nfs4 lines are
+# managed. Never remounts: a changed line gets a daemon-reload; a removed one
+# unmounts at the next reboot. NFS: one line per dataset whose nfs: list names
+# the host; by name, over TLS (nfs-tls.yml first), hard, no idle unmount.
+# backup: true keeps old copies of fstab and the creds file (old password!):
+# delete them after checking. New creds path: place the file, then fstab.
 #
-# fstab: only the three cifs lines and the /mnt/junk/<dataset> nfs4 lines are managed.
-# Everything else in the file is left alone. The play never remounts anything: a changed
-# line only gets a daemon-reload. A new nfs4 line's automount is started, which mounts
-# nothing until the path is first used.
-#
-# NFS (junkyard runbook section 16): a host gets /mnt/junk/<dataset> for each dataset
-# whose nfs: list in host_vars/junkyard.yml names it. Mounted by name, over TLS with
-# the host's certificate (nfs-tls.yml first), hard (programs wait out a junkyard
-# restart), no idle unmount (a replaced mount means restarting containers).
-# A line whose dataset no longer lists the host is removed; it unmounts at the next
-# reboot.
-# Changing a creds path: place the new file first, then change the fstab lines.
-# backup: true keeps the old copy of the credentials file (contains the old password) and of
-# /etc/fstab next to the original. Delete those backups after verifying.
-#
-# Keys in shares_hosts (first three required):
+# shares_hosts keys (first three required):
 #   backups_share, restart_containers, require_ethernet
 #   creds_path, creds_owner: default /srv/.smbcreds and root
-#   fstab_opts: full option string per mount (backups, backups_all, storage),
-#     only for a host whose fstab option order differs from the default
-#   restart_note, ethernet_note: comment text for /etc/shares-recovery.conf
+#   fstab_opts: per mount, only where a host's option order differs
+#   restart_note, ethernet_note: comments for /etc/shares-recovery.conf
 
 - name: Shares (CIFS and NFS mounts, recovery scripts, units, Pushover alerts)
   hosts: borg_hosts
@@ -337,9 +325,8 @@
         daemon_reload: true
       when: shares_fstab.changed or shares_fstab_nfs.changed or shares_fstab_gone.changed or shares_units.changed
 
-    # Arms the path; the first use mounts it. Skipped in a dry run that adds the
-    # line, since the unit only exists after the daemon-reload. Unit names are
-    # the path with / as -: dataset names have no - (systemd would escape it).
+    # Arms the path (first use mounts it); skipped in a dry run that adds the
+    # line. Dataset names have no "-": systemd would escape it in the unit name.
     - name: Start the NFS automounts
       ansible.builtin.systemd:
         name: "mnt-junk-{{ item }}.automount"

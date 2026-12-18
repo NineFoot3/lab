@@ -1,57 +1,38 @@
 ---
-# junkyard's own data, used by the junkyard_* roles (playbooks/junkyard.yml):
-# the kernel it boots, its hostid, its disks, the pool and its datasets.
-# Several roles read these, so they live here rather than in one role's
-# defaults. Each role's own settings are in roles/<role>/defaults/main.yml.
+# junkyard's own data, shared by the junkyard_* roles. Each role's own
+# settings are in roles/<role>/defaults/main.yml.
 
-# The kernel junkyard boots. It must be from the RHEL minor the zfs-kmod
-# repo builds for. Changed only by the lift procedure in the runbook.
+# Must be from the RHEL minor the zfs-kmod repo builds for.
+# Changed only by upkeep.md, "Lifting the kernel hold", or a rebuild.
 junkyard_boot_kernel: 6.12.0-264.22.1.el10_3.x86_64
 
-# Used by playbooks/nbde.yml (the boot disk's unlock at boot), kept here
-# because both can change on a rebuild (runbook section 5).
-# The boot disk's LUKS2 partition (nvme0n1p3), by its LUKS UUID: a second
-# NVMe can't change which disk this is. (Not by-id: that path carries the
-# drive's serial.) A reinstall makes a new UUID:
-# sudo cryptsetup luksUUID /dev/nvme0n1p3
+# For nbde.yml. Both change on a rebuild (runbook-junkyard.md, "OpenZFS install").
+# By LUKS UUID, not by-id (that path has the serial): sudo cryptsetup luksUUID /dev/nvme0n1p3
 nbde_luks_device: /dev/disk/by-uuid/ef9ac663-8a9a-4092-8c54-26ed002965c8
-# The wired NIC that gets the static address in the initramfs. New
-# hardware may name it differently: ip -br link
 nbde_nic: enp2s0
 
-# Fixed so a reinstall keeps it: the pool records the hostid, and a
-# different one makes import refuse without -f. Not a secret.
+# Fixed so a reinstall keeps it: import refuses a pool from another hostid.
 junkyard_hostid: "73b8a4fa"
 
-# Grown online (lvextend + xfs_growfs). Sizes are GiB. shrink: false in
-# the task: a smaller size here is ignored, never applied (XFS can't
-# shrink). home is 50 GiB from the installer (runbook section 2).
+# GiB, grown online, never shrunk (XFS can't).
 junkyard_vg: rhel_junkyard
 junkyard_lvs:
   - { lv: home, size: 50g }
 
-# Data drives (runbook section 8): LUKS2 on one GPT partition each,
-# opened at boot with a keyfile on the encrypted root. By the LUKS UUID
-# (cryptsetup luksUUID), never a by-id path: those contain the serials.
-# Names follow the runbook's rules (arrival order, never reused).
+# Data drives, by LUKS UUID (by-id paths have the serials).
+# Names: arrival order, never reused.
 junkyard_luks_keyfile: /etc/luks-keys/junk.key
 junkyard_data_luks:
   - { name: junk-a, uuid: 5217e9aa-1645-405f-95c0-33496507d48f }
   - { name: junk-b, uuid: 7e4c068f-c3a4-4e11-a3ca-3c103d40b277 }
 
-# The pool's datasets (docs/junkyard/design.md, "Datasets"; created in
-# runbook section 10). Each mounts at /junk/<name>. props: ZFS properties set on
-# that dataset only. owner/mode: its top folder. NFS squashes every write
-# to 1000:1000, so shared datasets belong to 1000; backups/<host> belongs
-# to that host's Borg account (junkyard_borg_users), with a refquota so one
-# runaway host can't fill the pool (refquota: the live data only, so the
-# snapshots of what Borg has since pruned don't eat into it). snapshots: the
-# sanoid template (roles/junkyard_sanoid/defaults), or none. nfs: the hosts it's exported to, by
-# their name in private_ips (lab-private); none if left out. nfs_ro: those of
-# them that get it read-only (desk, where nothing should change by hand).
-# smb: shared to the macbook over Samba, rw or ro (runbook section 19);
-# not shared if left out.
-# Removing an entry here never destroys a dataset: that's by hand.
+# Each dataset mounts at /junk/<name>.
+#   props: ZFS properties     owner/mode: its top folder (NFS writes land as 1000)
+#   snapshots: a sanoid template, or none
+#   nfs: hosts, by private_ips name   nfs_ro: those that get it read-only
+#   smb: rw or ro to the macbook; left out = not shared
+# refquota on each Borg repo: one runaway host can't fill the pool.
+# Removing an entry never destroys a dataset.
 junkyard_pool: junk
 junkyard_pool_props:
   setuid: "off"
@@ -59,8 +40,6 @@ junkyard_pool_props:
 junkyard_datasets:
   - { name: media, props: { recordsize: 1M }, owner: 1000, mode: "0755", snapshots: none, nfs: [techtop, deck, desk], smb: ro }
   - { name: bittorrent, owner: 1000, mode: "0755", snapshots: none, nfs: [techtop, desk], nfs_ro: [desk], smb: ro }
-  # Everything emulation: the ROM library, the front end's media, desk's play
-  # set and saves. Was "games" until 2026-12-14 (runbook 16.4).
   - { name: emulation, owner: 1000, mode: "0755", snapshots: standard, nfs: [desk, deck], smb: rw }
   - { name: kiwix, owner: 1000, mode: "0755", snapshots: none, nfs: [nuc, desk], nfs_ro: [desk], smb: ro }
   - { name: storage, owner: 1000, mode: "0755", snapshots: standard, nfs: [desk], smb: rw }
@@ -71,45 +50,31 @@ junkyard_datasets:
   - { name: backups/techtop, props: { refquota: 200G }, owner: "{{ junkyard_borg_users.techtop }}", mode: "0700", snapshots: backups }
   - { name: backups/deck, props: { refquota: 150G }, owner: "{{ junkyard_borg_users.deck }}", mode: "0700", snapshots: backups }
   - { name: backups/desk, props: { refquota: 500G }, owner: "{{ junkyard_borg_users.desk }}", mode: "0700", snapshots: backups }
-  # Home Assistant's backup tarballs, over NFS (plain, by IP: HAOS can't do
-  # TLS). Under backups/ with the Borg repos since 2026-12-14 (was
-  # junk/homeassistant): its own filesystem, so its export can't reach them.
+  # Its own dataset, so HA's plain-NFS export can't reach the Borg repos.
   - { name: backups/homeassistant, owner: 1000, mode: "0755", snapshots: backups, nfs: [ha] }
 
-# Borg (runbook section 15): one account per client, borg-<host>, with this
-# fixed uid and gid. It owns /junk/backups/<host> and nothing else, and its
-# only key may run nothing but borg serve on /junk/backups/<host>/borg.
-# Fixed numbers, far below where RHEL hands out system ids (999 down), so
-# the datasets above can name them before the accounts exist.
+# One account per Borg client (borg-<host>). Fixed ids, well below RHEL's
+# system range, so the datasets above can name them before the accounts exist.
 junkyard_borg_users:
   nuc: 850
   pi4: 851
   techtop: 852
   deck: 853
   desk: 854
-# Each account's key, one root-owned file per account (borg-<host>):
-# made by junkyard_borg, filled by borg.yml (which reads this from here).
+# One root-owned key file per account: made by junkyard_borg, filled by borg.yml.
 junkyard_borg_keys_dir: /etc/ssh/lab-borg-keys
 
-# The off-site copy's last success (roles/junkyard_offsite writes it,
-# junkyard-health checks its age).
+# Written by junkyard_offsite, its age checked by junkyard-health.
 junkyard_offsite_stamp: /var/lib/junkyard-offsite/last-ok
 
-# Every host that appears in some dataset's nfs: list.
 junkyard_nfs_clients: "{{ junkyard_datasets | selectattr('nfs', 'defined') | map(attribute='nfs') | flatten | unique | sort }}"
 
-# Samba's only client, the macbook: at home and over WireGuard, by name in
-# private_ips (lab-private). Only these reach 445 (firewall, hosts allow).
+# Samba's only clients: the macbook at home and on WireGuard (private_ips names).
 junkyard_smb_clients: [macbook, macbook_wg]
 
-# The drives smartd watches (runbook section 14), by the port they're
-# plugged into (/dev/disk/by-path): the by-id names contain the serials.
-# Moving a drive to another port means changing its path here; the play
-# stops if a path is missing. long_test_day: the day of the month of its
-# long self-test (about a day on 16 TB), the two on different days so one
-# side of the mirror is always at full speed, two weeks from the scrub (1st).
+# smartd's drives, by port (by-id has the serials); the play stops if a path is
+# missing. Long tests a day apart, two weeks from the scrub (1st).
 junkyard_smart_data_drives:
   - { path: "/dev/disk/by-path/pci-0000:00:17.0-ata-5", long_test_day: 15 }
   - { path: "/dev/disk/by-path/pci-0000:00:17.0-ata-6", long_test_day: 16 }
-# The boot SSD (NVMe): health and error log only.
 junkyard_smart_boot_drive: "/dev/disk/by-path/pci-0000:01:00.0-nvme-1"

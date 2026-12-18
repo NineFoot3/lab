@@ -1,35 +1,12 @@
-# NFS over TLS with client certificates (mutual TLS) between junkyard and
-# its NFS clients. docs/junkyard/runbook.md section 13; why: design.md,
-# "File sharing".
-#
+# NFS over TLS with client certificates (mutual TLS): junkyard and its clients.
 #   labup nfs-tls --check --diff
 #   labup nfs-tls
-# The first play makes the CA on desk (implicit localhost). --limit skips it,
-# which is fine once the CA exists; the first run goes without --limit.
-#
-# - The CA ("lab NFS CA") lives on desk only, outside every repo, in
-#   ~/.local/share/lab-ca/nfs/ (key mode 0600, yours). Only this play uses
-#   it. Hosts get its certificate (public), never its key.
-# - Each host makes its own private key, which never leaves it. Its
-#   certificate request is signed on desk; the certificate is copied back.
-#   Certificates last a year and are renewed by this play once under 30
-#   days are left. --check shows a renewal coming as a change.
-# - tlshd (ktls-utils) does the TLS handshake for the kernel. junkyard is
-#   the server end, every other host the client end. The truststore is
-#   only our CA: without it, tlshd would accept any publicly trusted
-#   certificate.
-# - A weekly timer on each host alerts when its certificate has under 14
-#   days left, or the CA under 180.
-# - HA isn't here: HAOS can't run tlshd, so its export stays IP-only
-#   (decided; junkyard_nfs_tls_exempt, roles/junkyard_nfs).
-#
-# Not managed here, on purpose:
-#   - ktls-utils on deck: from the AUR by hand (paru -S ktls-utils). The
-#     play only checks tlshd is there.
-#   - The exports' xprtsec=mtls: junkyard.yml (labup junkyard).
-#   - Client mounts: shares.yml, when data moves (runbook section 16).
-# Needs community.crypto on desk (requirements.yml) and
-# /usr/local/bin/pushover on every host (labup pushover).
+# Play 1 makes the "lab NFS CA" on desk, in ~/.local/share/lab-ca/nfs/ (outside
+# every repo); --limit skips it, so the first run goes without. Each host makes
+# its own key; desk signs. Certs last a year, renewed under 30 days left.
+# tlshd trusts only this CA. HA is exempt (HAOS has no tlshd).
+# Not here: deck's ktls-utils (AUR, by hand); the exports (junkyard.yml);
+# the mounts (shares.yml). Needs community.crypto on desk, and pushover.yml.
 
 - name: The lab NFS CA (on desk)
   hosts: localhost
@@ -91,7 +68,7 @@
     nfs_tls_ca_ready: "{{ lookup('ansible.builtin.fileglob', nfs_tls_ca_dir ~ '/ca.crt') | length > 0 }}"
     nfs_tls_cert_days: 365
     nfs_tls_renew_days: 30
-    # Re-sign every certificate now (after replacing the CA: junkyard upkeep.md, section 4).
+    # Re-sign every certificate now (upkeep.md, "Replacing the NFS CA").
     nfs_tls_force_renew: false
     # RHEL and Fedora: the cert_t folders, which tlshd's SELinux domain
     # (ktlshd_t) can read. Elsewhere tlshd isn't confined.
@@ -100,8 +77,7 @@
     nfs_tls_cert: "{{ '/etc/pki/tls/certs/lab-nfs.crt' if nfs_tls_redhat else '/etc/tlshd/lab-nfs.crt' }}"
     nfs_tls_ca: "{{ '/etc/pki/tls/certs/lab-nfs-ca.crt' if nfs_tls_redhat else '/etc/tlshd/lab-nfs-ca.crt' }}"
     nfs_tls_is_server: "{{ inventory_hostname == nfs_tls_server }}"
-    # Pushover app for the expiry alert: junkyard has its own, the others
-    # use shares (the NAS-share alerts).
+    # Pushover app for the expiry alert: junkyard's own, else the shares app.
     nfs_tls_alert_app: "{{ 'junkyard' if inventory_hostname == 'junkyard' else 'shares' }}"
 
   tasks:
@@ -226,9 +202,8 @@
       notify: Restart tlshd
       when: nfs_tls_ca_ready | bool
 
-    # ktls-utils 1.4 (Fedora) reads /etc/tlshd/config; 1.0 (Debian) and
-    # 1.2 (RHEL) read /etc/tlshd.conf. Both written, the same, so an
-    # upgrade changes nothing.
+    # Newer ktls-utils read /etc/tlshd/config, older /etc/tlshd.conf: both
+    # written, so an upgrade changes nothing.
     - name: tlshd config
       ansible.builtin.copy:
         dest: "{{ item }}"
@@ -258,8 +233,7 @@
       loop: [/etc/tlshd/config, /etc/tlshd.conf]
       notify: Restart tlshd
 
-    # (In --check on a first run, tlshd may not be installed yet: failures
-    # ignored in check mode only.)
+    # A first --check run may lack tlshd: failures ignored in check mode only.
     - name: tlshd enabled and started
       ansible.builtin.systemd:
         name: tlshd.service

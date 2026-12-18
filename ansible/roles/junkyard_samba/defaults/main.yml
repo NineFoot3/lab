@@ -1,11 +1,7 @@
 ---
-# junkyard_samba (runbook section 19; design.md, "File sharing"). Which
-# datasets are shared, read-write or read-only: smb: in junkyard_datasets;
-# the macbook's addresses: junkyard_smb_clients (both in
-# host_vars/junkyard.yml).
+# junkyard_samba. What's shared: smb: in junkyard_datasets; to whom:
+# junkyard_smb_clients (both in host_vars/junkyard.yml).
 
-# The one Samba account. Every write lands as this user and its group
-# (1000:1000), as NFS's all_squash does, so a file looks the same whichever
-# way it was written. Its Samba password is set by hand (smbpasswd -a),
-# never by the play.
+# Every write lands as this user (1000:1000), as over NFS. Its Samba password
+# is set by hand (smbpasswd -a), never by the play.
 junkyard_smb_user: richard

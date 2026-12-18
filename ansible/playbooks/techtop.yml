@@ -288,7 +288,7 @@
           - /srv/containers/audiobookshelf:/config
           - /mnt/junk/media/books-audio:/audiobooks
           - /mnt/junk/media/podcasts:/podcasts
-          # Local, not on a NAS (moved from landfill 2026-12-14, runbook 16.4):
+          # Local, not on a NAS (moved from landfill 2026-12-14):
           # covers, cache, logs and Audiobookshelf's own backups. Borg backs up /srv.
           - /srv/containers/audiobookshelf/metadata:/metadata
         networks:
